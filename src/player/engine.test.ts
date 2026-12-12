@@ -89,6 +89,39 @@ describe("runSet", () => {
     expect(Math.abs(silencedAt(driver, A) - 40000)).toBeLessThanOrEqual(250);
   });
 
+  it("a long fade-out is audible: half volume halfway through, 0 at the cut", async () => {
+    const { clock, driver } = setup([A, B], {}, { fadeOutMs: 3000, fadeInMs: 1000 });
+    await clock.run();
+    const aVols = driver.log.filter((e) => e.kind === "volume" && e.uri === A.uri) as { v: number; positionMs: number }[];
+    const at = (ms: number) => aVols.filter((e) => e.positionMs <= ms).pop()!.v;
+    expect(at(37000)).toBeGreaterThan(0.7); // before the fade starts
+    expect(at(38500)).toBeGreaterThan(0.3);
+    expect(at(38500)).toBeLessThan(0.5);
+    expect(Math.abs(silencedAt(driver, A) - 40000)).toBeLessThanOrEqual(250);
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+  });
+
+  it("fades the next track in over fadeInMs", async () => {
+    const { clock, driver } = setup([A, B], {}, { fadeOutMs: 3000, fadeInMs: 1000 });
+    await clock.run();
+    const bVols = driver.log.filter((e) => e.kind === "volume" && e.uri === B.uri) as { v: number; positionMs: number }[];
+    const at = (ms: number) => bVols.filter((e) => e.positionMs <= ms).pop()!.v;
+    expect(at(20500)).toBeGreaterThan(0.2);
+    expect(at(20500)).toBeLessThan(0.6);
+    expect(at(21200)).toBeCloseTo(0.8, 2);
+  });
+
+  it("setFade changes the fade for the following cuts", async () => {
+    const { clock, driver, ctl } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 15000));
+    ctl.setFade(4000, 1000);
+    await clock.run();
+    const aVols = driver.log.filter((e) => e.kind === "volume" && e.uri === A.uri) as { v: number; positionMs: number }[];
+    const at = (ms: number) => aVols.filter((e) => e.positionMs <= ms).pop()!.v;
+    expect(at(38000)).toBeLessThan(0.5); // 2 s before the cut, with a 4 s fade
+    expect(at(38000)).toBeGreaterThan(0.3);
+  });
+
   it("reports timing within target", async () => {
     const { clock, ev } = setup([A, B]);
     await clock.run();

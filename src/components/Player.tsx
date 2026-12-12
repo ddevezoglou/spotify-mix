@@ -4,8 +4,6 @@ import { canCorrect, effectiveSegment, toPlayItems, type PlayItem } from "../pla
 import { cutText, enterText } from "../player/display";
 import { runSet, type SetController } from "../player/engine";
 import {
-  FADE_IN_MS,
-  FADE_OUT_MS,
   addCorrectionEvent,
   addError,
   addTransition,
@@ -20,9 +18,12 @@ import {
   adjustCorrection,
   endOtherActive,
   loadCorrections,
+  loadFade,
   loadSession,
+  saveFade,
   saveSession,
   wouldEvictUnexported,
+  type FadeSettings,
   type Session,
 } from "../player/store";
 import { getBrowserDriver } from "../spotify/sdkDriver";
@@ -61,6 +62,8 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
   const [notSaved, setNotSaved] = useState(false);
   const [starting, setStarting] = useState(true);
   const [evictWarn, setEvictWarn] = useState(false);
+  const [fade, setFadeState] = useState<FadeSettings>(loadFade);
+  const fadeRef = useRef(fade);
 
   const ctl = useRef<SetController | null>(null);
   const sess = useRef<Session | null>(null);
@@ -88,6 +91,13 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
     onEndRef.current(sess.current.id);
   }
 
+  function changeFade(f: FadeSettings) {
+    setFadeState(f);
+    fadeRef.current = f;
+    saveFade(f);
+    ctl.current?.setFade(f.outMs, f.inMs);
+  }
+
   function start(startIndex: number) {
     const driver = driverRef.current;
     if (!driver) return;
@@ -96,8 +106,8 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
     setPaused(false);
     ctl.current = runSet(driver, itemsRef.current, {
       volume: SET_VOLUME,
-      fadeOutMs: FADE_OUT_MS,
-      fadeInMs: FADE_IN_MS,
+      fadeOutMs: fadeRef.current.outMs,
+      fadeInMs: fadeRef.current.inMs,
       startIndex,
       onTrack: (i) => {
         indexRef.current = i;
@@ -301,6 +311,22 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
             👎
           </button>
         </div>
+
+        <h3>Fade</h3>
+        <div className="row">
+          <label>
+            Σβήσιμο ({(fade.outMs / 1000).toFixed(1)}″){" "}
+            <input type="range" min={0.5} max={8} step={0.5} value={fade.outMs / 1000} onChange={(e) => changeFade({ ...fade, outMs: Number(e.target.value) * 1000 })} />
+          </label>
+          <label>
+            Είσοδος ({(fade.inMs / 1000).toFixed(1)}″){" "}
+            <input type="range" min={0} max={4} step={0.25} value={fade.inMs / 1000} onChange={(e) => changeFade({ ...fade, inMs: Number(e.target.value) * 1000 })} />
+          </label>
+        </div>
+        <p className="muted">
+          Σβήσιμο: πόσα δευτερόλεπτα πριν από το σημείο κοψίματος αρχίζει να χαμηλώνει το κομμάτι που φεύγει. Είσοδος: πόσο
+          γρήγορα δυναμώνει το επόμενο. Ισχύει από την επόμενη αλλαγή και το θυμάται η εφαρμογή.
+        </p>
 
         <h3>Διόρθωση τρέχοντος</h3>
         <div className="row">

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { loadSet, type SavedSet } from "../data/sets";
 import { toPlayItems, type PlayItem } from "../player/cues";
 import { runSet, type SetController } from "../player/engine";
-import { FADE_IN_MS, FADE_OUT_MS, buildExport, exportFilename, timingStats, updateTransition } from "../player/feedback";
+import { buildExport, exportFilename, timingStats, updateTransition } from "../player/feedback";
 import { REASONS, REASON_LABELS, buildRows, replayPair, toggleReason } from "../player/review";
-import { loadCorrections, loadSession, saveSession, type Session } from "../player/store";
+import { loadCorrections, loadFade, loadSession, saveSession, type Session } from "../player/store";
 import { getBrowserDriver } from "../spotify/sdkDriver";
 import { downloadJson } from "./download";
 import { mmss } from "./format";
@@ -80,8 +80,8 @@ export function Review({ sessionId, onBack }: Props) {
       if (my !== token.current) return;
       ctl.current = runSet(driver, replayPair(a, b), {
         volume: SET_VOLUME,
-        fadeOutMs: FADE_OUT_MS,
-        fadeInMs: FADE_IN_MS,
+        fadeOutMs: loadFade().outMs,
+        fadeInMs: loadFade().inMs,
         onError: (m) => setError(m),
         onEnd: () => {
           if (my === token.current) setReplaying(null);

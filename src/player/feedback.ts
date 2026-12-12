@@ -4,8 +4,9 @@ import { CLUB_LEAD_IN_BARS, GRID_BARS, SEGMENT_BARS } from "../mix/music";
 import { MIN_SEGMENT_BARS, type Correction } from "./cues";
 import type { CorrectionEvent, Session, TransitionRecord } from "./store";
 
-export const FADE_OUT_MS = 900;
-export const FADE_IN_MS = 200;
+// Default fade lengths (the Player lets the user change them). 0.9 s / 0.2 s was too short to hear.
+export const FADE_OUT_MS = 3000;
+export const FADE_IN_MS = 1000;
 export const OUT_TARGET_MS = 250;
 export const GAP_TARGET_MS = 300;
 

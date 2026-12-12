@@ -1,5 +1,6 @@
 // Local storage for per-track cue corrections and player sessions (design §7.7).
 import type { Correction } from "./cues";
+import { FADE_IN_MS, FADE_OUT_MS } from "./feedback";
 
 const CORRECTIONS_KEY = "sm.corrections.v1";
 const SESSIONS_KEY = "sm.sessions.v1";
@@ -129,5 +130,29 @@ export const unexportedCount = (): number => readSessions().filter((s) => s.expo
 export function endOtherActive(exceptId: string, now: number): void {
   for (const s of readSessions()) {
     if (s.status === "active" && s.id !== exceptId) saveSession({ ...s, status: "ended", endedAt: now });
+  }
+}
+
+// Fade lengths chosen in the Player (ms). Kept per browser; the defaults come from feedback.ts.
+const FADE_KEY = "sm.fade.v1";
+export interface FadeSettings { outMs: number; inMs: number }
+const okMs = (x: unknown, max: number): x is number => typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= max;
+
+export function loadFade(): FadeSettings {
+  try {
+    const v = JSON.parse(localStorage.getItem(FADE_KEY) ?? "null");
+    if (v && okMs(v.outMs, 20000) && okMs(v.inMs, 20000)) return { outMs: v.outMs, inMs: v.inMs };
+  } catch {
+    /* broken data: use the defaults */
+  }
+  return { outMs: FADE_OUT_MS, inMs: FADE_IN_MS };
+}
+
+export function saveFade(f: FadeSettings): boolean {
+  try {
+    localStorage.setItem(FADE_KEY, JSON.stringify(f));
+    return true;
+  } catch {
+    return false;
   }
 }

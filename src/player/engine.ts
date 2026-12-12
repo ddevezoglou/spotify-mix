@@ -65,6 +65,8 @@ export interface SetController {
   resume(): Promise<void>;
   skip(): void;
   setEnd(index: number, endSec: number): void;
+  /** Changes the fade lengths; they apply from the next tick (the current fade keeps going smoothly down). */
+  setFade(fadeOutMs: number, fadeInMs: number): void;
   readonly latencyMs: number;
 }
 
@@ -117,6 +119,7 @@ const median = (xs: number[]) => {
 export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOptions): SetController {
   const clock = opts.clock ?? realClock;
   const ends = items.map((it) => it.segment.endSec);
+  const fade = { out: Math.max(1, opts.fadeOutMs), in: Math.max(1, opts.fadeInMs) }; // live, see setFade
   const latencies: number[] = [];
   let stopped = false;
   let paused = false;
@@ -133,7 +136,7 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
   const latencyMs = () => (latencies.length ? median(latencies) : INITIAL_LATENCY_MS);
   // Each value is held for one fast tick, so it is the ramp's level at the *end* of that tick:
   // the held volume never exceeds the linear ramp, which reaches 0 exactly at the end cue.
-  const fadeOutLevel = (remainingMs: number) => opts.volume * clamp01((remainingMs - TICK_FAST) / opts.fadeOutMs);
+  const fadeOutLevel = (remainingMs: number) => opts.volume * clamp01((remainingMs - TICK_FAST) / fade.out);
   const skipLevel = (skipAt: number | null, t: number) =>
     skipAt === null ? opts.volume : opts.volume * clamp01(1 - (t - skipAt) / SKIP_FADE_MS);
 
@@ -315,7 +318,7 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
       if (skipRequested && skipAt === null) [skipAt, skipRequested] = [t, false];
 
       const remaining = ends[i] * 1000 - lastPos;
-      const fadeIn = v0 + (opts.volume - v0) * clamp01((t - fadeFrom) / opts.fadeInMs);
+      const fadeIn = v0 + (opts.volume - v0) * clamp01((t - fadeFrom) / fade.in);
       const out = fadeOutLevel(remaining);
       const skip = skipLevel(skipAt, t);
       await setVol(ended ? 0 : Math.min(fadeIn, out, skip));
@@ -331,7 +334,7 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
         prefired = sendPlay(i + 1);
         return leaving(out === 0 ? lastPos / 1000 : null, null);
       }
-      const fast = remaining < FAST_WINDOW_MS || t - fadeFrom < opts.fadeInMs || skipAt !== null;
+      const fast = remaining < Math.max(FAST_WINDOW_MS, fade.out + TICK_SLOW) || t - fadeFrom < fade.in || skipAt !== null;
       await clock.sleep(fast ? TICK_FAST : TICK_SLOW);
     }
   }
@@ -478,6 +481,10 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     },
     setEnd(index, endSec) {
       if (index >= 0 && index < ends.length) ends[index] = endSec;
+    },
+    setFade(fadeOutMs, fadeInMs) {
+      fade.out = Math.max(1, fadeOutMs);
+      fade.in = Math.max(1, fadeInMs);
     },
     get latencyMs() {
       return latencyMs();

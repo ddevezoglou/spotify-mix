@@ -155,3 +155,21 @@ describe("sessions", () => {
     expect(loadCorrections()).toEqual({});
   });
 });
+
+describe("fade settings", () => {
+  it("defaults to the feedback defaults and round-trips", async () => {
+    const { loadFade, saveFade } = await import("./store");
+    const { FADE_IN_MS, FADE_OUT_MS } = await import("./feedback");
+    expect(loadFade()).toEqual({ outMs: FADE_OUT_MS, inMs: FADE_IN_MS });
+    expect(saveFade({ outMs: 4000, inMs: 1500 })).toBe(true);
+    expect(loadFade()).toEqual({ outMs: 4000, inMs: 1500 });
+  });
+  it("falls back to the defaults on broken or out-of-range data", async () => {
+    const { loadFade } = await import("./store");
+    const { FADE_IN_MS, FADE_OUT_MS } = await import("./feedback");
+    localStorage.setItem("sm.fade.v1", "{oops");
+    expect(loadFade()).toEqual({ outMs: FADE_OUT_MS, inMs: FADE_IN_MS });
+    localStorage.setItem("sm.fade.v1", JSON.stringify({ outMs: -5, inMs: "x" }));
+    expect(loadFade()).toEqual({ outMs: FADE_OUT_MS, inMs: FADE_IN_MS });
+  });
+});
