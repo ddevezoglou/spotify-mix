@@ -56,13 +56,34 @@ describe("session model", () => {
     expect(s.transitions[1].vote).toBe("down");
   });
 
-  it("updateTransition patches only the transition with that index", () => {
+  it("updateTransition patches only the transition at that array position", () => {
     let s = newSession(set, "s1", 0);
     for (const i of [1, 2, 3, 4]) s = addTransition(s, timing(i), i);
-    const s2 = updateTransition(s, 3, { reasons: ["in-early", "bad-order"], comment: "x" });
+    const s2 = updateTransition(s, 2, { reasons: ["in-early", "bad-order"], comment: "x" });
     expect(s2.transitions.map((t) => t.comment)).toEqual(["", "", "x", ""]);
     expect(s2.transitions[2].reasons).toEqual(["in-early", "bad-order"]);
     expect(s.transitions[2].comment).toBe("");
+  });
+
+  it("updateTransition tells apart two transitions into the same set index (jump back)", () => {
+    let s = newSession(set, "s1", 0);
+    for (const i of [1, 2, 1, 2]) s = addTransition(s, timing(i), i);
+    const s2 = updateTransition(s, 1, { comment: "only this one" });
+    expect(s2.transitions.map((t) => t.comment)).toEqual(["", "only this one", "", ""]);
+  });
+
+  it("every change clears the export mark", () => {
+    const exported = { ...addTransition(newSession(set, "s1", 0), timing(1), 1), exportedAt: 77 };
+    const changes = [
+      addTransition(exported, timing(2), 2),
+      voteLast(exported, "up"),
+      updateTransition(exported, 0, { comment: "later" }),
+      addCorrectionEvent(exported, { at: 1, trackId: "a", point: "end", fromPhrases: 0, toPhrases: -1 }),
+      addError(exported, "boom", 3),
+      setPosition(exported, 4),
+      endSession(exported, 5),
+    ];
+    for (const c of changes) expect(c.exportedAt).toBeNull();
   });
 
   it("addCorrectionEvent, addError, setPosition, endSession", () => {

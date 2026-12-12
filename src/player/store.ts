@@ -88,16 +88,31 @@ export const listSessions = (): Session[] => readSessions().sort((a, b) => b.sta
 
 export const loadSession = (id: string): Session | null => readSessions().find((s) => s.id === id) ?? null;
 
-export function saveSession(s: Session): boolean {
-  const list = [...readSessions().filter((x) => x.id !== s.id), s];
+/** Drops sessions beyond MAX_SESSIONS (oldest exported or ended first, never `keepId`); returns them. */
+function evict(list: Session[], keepId: string): Session[] {
+  const dropped: Session[] = [];
   while (list.length > MAX_SESSIONS) {
     const byAge = [...list].sort((a, b) => a.startedAt - b.startedAt);
     const victim =
-      byAge.find((x) => x.id !== s.id && (x.exportedAt !== null || x.status === "ended")) ??
-      byAge.find((x) => x.id !== s.id) ??
+      byAge.find((x) => x.id !== keepId && (x.exportedAt !== null || x.status === "ended")) ??
+      byAge.find((x) => x.id !== keepId) ??
       byAge[0];
     list.splice(list.indexOf(victim), 1);
+    dropped.push(victim);
   }
+  return dropped;
+}
+
+/** True when saving one more (new) session would remove a session that was never exported. */
+export function wouldEvictUnexported(): boolean {
+  const list = readSessions();
+  const probe = { id: "(new session)", startedAt: Number.MAX_SAFE_INTEGER, status: "active", exportedAt: null } as Session;
+  return evict([...list, probe], probe.id).some((x) => x.exportedAt === null);
+}
+
+export function saveSession(s: Session): boolean {
+  const list = [...readSessions().filter((x) => x.id !== s.id), s];
+  evict(list, s.id);
   try {
     localStorage.setItem(SESSIONS_KEY, JSON.stringify(list));
     return true;

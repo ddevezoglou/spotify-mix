@@ -9,7 +9,7 @@ import { Player } from "./components/Player";
 import { Review } from "./components/Review";
 import { Sets } from "./components/Sets";
 import { endSession } from "./player/feedback";
-import { findResumable, saveSession, type Session } from "./player/store";
+import { findResumable, loadSession, saveSession, type Session } from "./player/store";
 
 type View =
   | { kind: "new" }
@@ -93,7 +93,7 @@ export function App() {
 
       {me && (
         <>
-          {resumable && view.kind !== "player" && (
+          {resumable && view.kind !== "player" && view.kind !== "review" && (
             <div className="card row">
               <span>
                 Συνέχισε το set “{resumable.setName}” από το track {resumable.currentIndex + 1}
@@ -109,7 +109,11 @@ export function App() {
               <button
                 className="ghost"
                 onClick={() => {
-                  saveSession(endSession(resumable, Date.now()));
+                  // Read-modify-write: `resumable` may be an older copy than what is stored.
+                  const cur = loadSession(resumable.id);
+                  if (cur?.status === "active" && !saveSession(endSession(cur, Date.now()))) {
+                    setError("Δεν αποθηκεύτηκε το κλείσιμο του set (γεμάτος χώρος).");
+                  }
                   setResumable(null);
                 }}
               >

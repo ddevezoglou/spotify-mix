@@ -46,33 +46,47 @@ export const newSession = (set: SavedSet, id: string, now: number): Session => (
   exportedAt: null,
 });
 
+// Every updater that changes a session clears `exportedAt`: the last export no longer holds all of
+// it. Only the export path sets `exportedAt`.
+
 export const addTransition = (s: Session, t: TransitionTiming, now: number): Session => ({
   ...s,
   transitions: [...s.transitions, { ...t, at: now, vote: null, reasons: [], comment: "" }],
+  exportedAt: null,
 });
 
 export function voteLast(s: Session, vote: "up" | "down"): Session {
   if (s.transitions.length === 0) return s;
   const last = s.transitions.length - 1;
-  return { ...s, transitions: s.transitions.map((t, i) => (i === last ? { ...t, vote } : t)) };
+  return { ...s, transitions: s.transitions.map((t, i) => (i === last ? { ...t, vote } : t)), exportedAt: null };
 }
 
+/** Patches the transition at array position `pos` (set indexes repeat after a jump back). */
 export const updateTransition = (
   s: Session,
-  index: number,
+  pos: number,
   patch: Partial<Pick<TransitionRecord, "vote" | "reasons" | "comment">>,
-): Session => ({ ...s, transitions: s.transitions.map((t) => (t.index === index ? { ...t, ...patch } : t)) });
+): Session => ({
+  ...s,
+  transitions: s.transitions.map((t, k) => (k === pos ? { ...t, ...patch } : t)),
+  exportedAt: null,
+});
 
-export const addCorrectionEvent = (s: Session, e: CorrectionEvent): Session => ({ ...s, corrections: [...s.corrections, e] });
+export const addCorrectionEvent = (s: Session, e: CorrectionEvent): Session => ({
+  ...s,
+  corrections: [...s.corrections, e],
+  exportedAt: null,
+});
 
 export const addError = (s: Session, message: string, now: number): Session => ({
   ...s,
   errors: [...s.errors, { at: now, message }],
+  exportedAt: null,
 });
 
-export const setPosition = (s: Session, index: number): Session => ({ ...s, currentIndex: index });
+export const setPosition = (s: Session, index: number): Session => ({ ...s, currentIndex: index, exportedAt: null });
 
-export const endSession = (s: Session, now: number): Session => ({ ...s, status: "ended", endedAt: now });
+export const endSession = (s: Session, now: number): Session => ({ ...s, status: "ended", endedAt: now, exportedAt: null });
 
 export interface TimingStats {
   count: number;

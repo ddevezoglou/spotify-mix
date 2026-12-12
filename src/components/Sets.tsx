@@ -1,9 +1,8 @@
 import { useState } from "react";
-import { listSets, loadSet } from "../data/sets";
-import { buildExport, exportFilename } from "../player/feedback";
-import { uniqueSetIds, voteCounts } from "../player/review";
-import { listSessions, loadCorrections, saveSession, unexportedCount } from "../player/store";
-import { downloadJson } from "./download";
+import { listSets } from "../data/sets";
+import { voteCounts } from "../player/review";
+import { listSessions, unexportedCount } from "../player/store";
+import { exportAllFeedback } from "./download";
 
 interface Props {
   onPlay(setId: string): void;
@@ -19,12 +18,7 @@ export function Sets({ onPlay, onReview }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   function exportAll() {
-    const all = listSessions();
-    const setList = uniqueSetIds(all).flatMap((id) => loadSet(id) ?? []);
-    const now = Date.now();
-    downloadJson(exportFilename(new Date(now)), buildExport(all, setList, loadCorrections(), now));
-    const failed = all.map((s) => ({ ...s, exportedAt: now })).filter((s) => !saveSession(s)).length;
-    setError(failed ? "Δεν αποθηκεύτηκε η σήμανση εξαγωγής (γεμάτος χώρος)." : null);
+    setError(exportAllFeedback() ? null : "Δεν αποθηκεύτηκε η σήμανση εξαγωγής (γεμάτος χώρος).");
     setSessions(listSessions());
     setPending(unexportedCount());
   }

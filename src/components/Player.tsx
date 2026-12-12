@@ -16,9 +16,17 @@ import {
   setPosition,
   voteLast,
 } from "../player/feedback";
-import { adjustCorrection, endOtherActive, loadCorrections, loadSession, saveSession, type Session } from "../player/store";
+import {
+  adjustCorrection,
+  endOtherActive,
+  loadCorrections,
+  loadSession,
+  saveSession,
+  wouldEvictUnexported,
+  type Session,
+} from "../player/store";
 import { getBrowserDriver } from "../spotify/sdkDriver";
-import { downloadJson } from "./download";
+import { downloadJson, exportAllFeedback } from "./download";
 import { mmss } from "./format";
 
 const SET_VOLUME = 0.8;
@@ -52,6 +60,7 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
   const [halted, setHalted] = useState<Halt | null>(null);
   const [notSaved, setNotSaved] = useState(false);
   const [starting, setStarting] = useState(true);
+  const [evictWarn, setEvictWarn] = useState(false);
 
   const ctl = useRef<SetController | null>(null);
   const sess = useRef<Session | null>(null);
@@ -60,20 +69,22 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
   const setRef = useRef<SavedSet | null>(null);
   const driverRef = useRef<Awaited<ReturnType<typeof getBrowserDriver>> | null>(null);
   const finished = useRef(false);
+  const evictGo = useRef<(() => void) | null>(null); // continues past the eviction warning
   const onEndRef = useRef(onEnd);
   onEndRef.current = onEnd;
 
   function commit(update: (s: Session) => Session) {
-    if (!sess.current) return;
+    // After finish the Review screen owns the session: late engine callbacks must not overwrite it.
+    if (!sess.current || finished.current) return;
     sess.current = update(sess.current);
     if (!saveSession(sess.current)) setNotSaved(true);
   }
 
   function finish() {
     if (finished.current || !sess.current) return;
-    finished.current = true;
     ctl.current?.stop();
     commit((s) => endSession(s, Date.now()));
+    finished.current = true;
     onEndRef.current(sess.current.id);
   }
 
@@ -128,6 +139,14 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
         if (!session) throw new Error("Η συνεδρία δεν βρέθηκε.");
       }
       const play = toPlayItems(loaded, loadCorrections());
+      if (!session && wouldEvictUnexported()) {
+        // Design §7.7: warn before a new session pushes out one that was never exported.
+        setEvictWarn(true);
+        await new Promise<void>((go) => (evictGo.current = go));
+        evictGo.current = null;
+        if (cancelled) return;
+        setEvictWarn(false);
+      }
       const driver = await getBrowserDriver();
       if (cancelled) return;
       session ??= newSession(loaded, crypto.randomUUID(), Date.now());
@@ -150,6 +169,7 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
     });
     return () => {
       cancelled = true;
+      evictGo.current?.();
       ctl.current?.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -175,6 +195,14 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
     if (point === "end") ctl.current?.setEnd(i, seg.endSec);
   }
 
+  function exportAllAndGo() {
+    if (!exportAllFeedback() && wouldEvictUnexported()) {
+      setError("Δεν αποθηκεύτηκε η σήμανση εξαγωγής (γεμάτος χώρος).");
+      return;
+    }
+    evictGo.current?.();
+  }
+
   function downloadFeedback() {
     if (!sess.current || !setRef.current) return;
     downloadJson(exportFilename(new Date()), buildExport([sess.current], [setRef.current], loadCorrections(), Date.now()));
@@ -196,7 +224,16 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
     <section>
       <div className="card player">
         <h2>{set?.spec.name ?? "Set"}</h2>
-        {starting && <p className="muted">Σύνδεση με το Spotify…</p>}
+        {evictWarn && (
+          <p className="error">
+            Ένα παλιό session χωρίς εξαγωγή θα σβηστεί.{" "}
+            <button onClick={exportAllAndGo}>Κατέβασε feedback</button>{" "}
+            <button className="ghost" onClick={() => evictGo.current?.()}>
+              Συνέχισε
+            </button>
+          </p>
+        )}
+        {starting && !evictWarn && <p className="muted">Σύνδεση με το Spotify…</p>}
         {cur ? (
           <>
             <p className="now">
@@ -226,7 +263,7 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
               Τέλος
             </button>
           ) : (
-            <button className="ghost" onClick={onExit} disabled={starting}>
+            <button className="ghost" onClick={onExit}>
               Πίσω
             </button>
           )}

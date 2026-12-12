@@ -9,6 +9,7 @@ import {
   loadSession,
   saveSession,
   unexportedCount,
+  wouldEvictUnexported,
   type Session,
 } from "./store";
 
@@ -108,6 +109,16 @@ describe("sessions", () => {
     expect(ids).toHaveLength(30);
     expect(ids).not.toContain("s20");
     expect(ids).toContain("s1");
+  });
+
+  it("wouldEvictUnexported: only when a new session would push out an unexported one", () => {
+    expect(wouldEvictUnexported()).toBe(false);
+    for (let i = 1; i <= 29; i++) saveSession(session(`s${i}`, { startedAt: i }));
+    expect(wouldEvictUnexported()).toBe(false); // 29 + 1 fits
+    saveSession(session("s30", { startedAt: 30 }));
+    expect(wouldEvictUnexported()).toBe(true); // s1 (ended, unexported) would go
+    saveSession(session("s1", { startedAt: 1, exportedAt: 99 }));
+    expect(wouldEvictUnexported()).toBe(false); // the oldest, s1, is exported now
   });
 
   it("findResumable returns the newest active, else null", () => {

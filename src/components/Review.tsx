@@ -50,19 +50,22 @@ export function Review({ sessionId, onBack }: Props) {
   const rows = buildRows(session, set);
   const stats = timingStats(session.transitions);
 
-  function patch(index: number, p: Parameters<typeof updateTransition>[2]) {
-    if (!session) return;
-    const next = updateTransition(session, index, p);
+  // Writes read the stored session first (read-modify-write), so they never overwrite newer data
+  // with this screen's copy. The in-memory copy is the fallback when the stored one is missing.
+  function patch(pos: number, p: Parameters<typeof updateTransition>[2]) {
+    const cur = loadSession(sessionId) ?? session;
+    if (!cur) return;
+    const next = updateTransition(cur, pos, p);
     setSession(next);
     setNotSaved(!saveSession(next));
   }
 
-  async function replay(index: number, from: string, to: string) {
+  async function replay(pos: number, from: string, to: string) {
     ctl.current?.stop();
     ctl.current = null;
     const my = ++token.current;
     setError(null);
-    if (replaying === index) {
+    if (replaying === pos) {
       setReplaying(null);
       return;
     }
@@ -71,7 +74,7 @@ export function Review({ sessionId, onBack }: Props) {
     const a = items.find((i) => i.id === from);
     const b = items.find((i) => i.id === to);
     if (!a || !b) return;
-    setReplaying(index);
+    setReplaying(pos);
     try {
       const driver = await getBrowserDriver();
       if (my !== token.current) return;
@@ -93,9 +96,10 @@ export function Review({ sessionId, onBack }: Props) {
   }
 
   function exportOne() {
-    if (!session) return;
-    downloadJson(exportFilename(new Date()), buildExport([session], set ? [set] : [], loadCorrections(), Date.now()));
-    const next = { ...session, exportedAt: Date.now() };
+    const cur = loadSession(sessionId) ?? session;
+    if (!cur) return;
+    downloadJson(exportFilename(new Date()), buildExport([cur], set ? [set] : [], loadCorrections(), Date.now()));
+    const next = { ...cur, exportedAt: Date.now() };
     setSession(next);
     setNotSaved(!saveSession(next));
   }
@@ -122,8 +126,8 @@ export function Review({ sessionId, onBack }: Props) {
         {error && <p className="error">{error}</p>}
         {rows.length === 0 && <p className="muted">Δεν καταγράφηκαν μεταβάσεις.</p>}
       </div>
-      {rows.map(({ t, from, to, outErrMs, outOfTarget }) => (
-        <div className="card" key={t.index}>
+      {rows.map(({ t, from, to, outErrMs, outOfTarget }, pos) => (
+        <div className="card" key={pos}>
           <p>
             <b>{from?.name ?? "?"}</b> → <b>{to?.name ?? "?"}</b>
             {t.skipped && <span className="muted"> (παράλειψη)</span>}
@@ -146,20 +150,20 @@ export function Review({ sessionId, onBack }: Props) {
             {outOfTarget && " · εκτός στόχου"}
           </p>
           <div className="row">
-            <button className={t.vote === "up" ? "" : "ghost"} onClick={() => patch(t.index, { vote: t.vote === "up" ? null : "up" })}>
+            <button className={t.vote === "up" ? "" : "ghost"} onClick={() => patch(pos, { vote: t.vote === "up" ? null : "up" })}>
               👍
             </button>
-            <button className={t.vote === "down" ? "" : "ghost"} onClick={() => patch(t.index, { vote: t.vote === "down" ? null : "down" })}>
+            <button className={t.vote === "down" ? "" : "ghost"} onClick={() => patch(pos, { vote: t.vote === "down" ? null : "down" })}>
               👎
             </button>
-            <button className="ghost" disabled={!set || !from || !to} onClick={() => replay(t.index, t.fromId, t.toId)}>
-              {replaying === t.index ? "Σταμάτα" : "Ξανάκου τη μετάβαση"}
+            <button className="ghost" disabled={!set || !from || !to} onClick={() => replay(pos, t.fromId, t.toId)}>
+              {replaying === pos ? "Σταμάτα" : "Ξανάκου τη μετάβαση"}
             </button>
           </div>
           <div className="row">
             {REASONS.map((r) => (
               <label key={r}>
-                <input type="checkbox" checked={t.reasons.includes(r)} onChange={() => patch(t.index, { reasons: toggleReason(t.reasons, r) })} /> {REASON_LABELS[r]}
+                <input type="checkbox" checked={t.reasons.includes(r)} onChange={() => patch(pos, { reasons: toggleReason(t.reasons, r) })} /> {REASON_LABELS[r]}
               </label>
             ))}
           </div>
@@ -167,7 +171,7 @@ export function Review({ sessionId, onBack }: Props) {
             type="text"
             placeholder="Σχόλιο"
             value={t.comment}
-            onChange={(e) => patch(t.index, { comment: e.target.value })}
+            onChange={(e) => patch(pos, { comment: e.target.value })}
             style={{ width: "100%" }}
           />
         </div>
