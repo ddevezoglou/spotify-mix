@@ -1,11 +1,11 @@
 // Track audio data from third parties (Spotify removed audio-features for new apps).
 // 1) ReccoBeats by Spotify ID (CORS ok)  2) Deezer BPM by ISRC, through our Worker.
-import { TEMPO_RANGE, normalizeTempo, toCamelot } from "../mix/music";
+import { fitTempo, toCamelot } from "../mix/music";
 import type { Track } from "../spotify/api";
 import { workerFetch } from "./worker";
 
 export interface Features {
-  bpm: number | null; // normalized to the genre range
+  bpm: number | null; // half/double-time folded into 70–180; buildProfiles re-fits it to the playlist's tempo centre
   rawBpm: number | null;
   camelot: string | null;
   energy: number | null; // 0..1
@@ -43,7 +43,7 @@ interface ReccoResult {
   failed: Set<string>; // ids whose batch failed (non-OK or network error)
 }
 
-async function fromReccoBeats(ids: string[], range: [number, number]): Promise<ReccoResult> {
+async function fromReccoBeats(ids: string[]): Promise<ReccoResult> {
   const rows = new Map<string, Fields>();
   const failed = new Set<string>();
   for (let i = 0; i < ids.length; i += 20) {
@@ -62,7 +62,7 @@ async function fromReccoBeats(ids: string[], range: [number, number]): Promise<R
       if (!id) continue;
       rows.set(id, {
         rawBpm: f.tempo ?? null,
-        bpm: normalizeTempo(f.tempo, range),
+        bpm: fitTempo(f.tempo, null),
         camelot: typeof f.key === "number" ? toCamelot(f.key, f.mode) : null,
         energy: f.energy ?? null,
         valence: f.valence ?? null,
@@ -106,9 +106,8 @@ const EMPTY: Fields = {
  */
 export async function getFeatures(
   tracks: Track[],
-  opts: { bpmRange?: [number, number]; onProgress?: (done: number) => void; onFailure?: (id: string) => void } = {},
+  opts: { onProgress?: (done: number) => void; onFailure?: (id: string) => void } = {},
 ): Promise<Map<string, Features>> {
-  const range = opts.bpmRange ?? TEMPO_RANGE;
   const cache = loadCache();
   const now = Date.now();
   // Entries without BPM are "not found" results: they expire after 3 days.
@@ -117,7 +116,7 @@ export async function getFeatures(
   const runOnly = new Map<string, Features>();
 
   if (missing.length) {
-    const recco = await fromReccoBeats(missing.map((t) => t.id), range);
+    const recco = await fromReccoBeats(missing.map((t) => t.id));
     let done = 0;
     for (const t of missing) {
       const reccoFailed = recco.failed.has(t.id);
@@ -129,7 +128,7 @@ export async function getFeatures(
       } else {
         const dz = t.isrc ? await deezerBpm(t.isrc) : "miss";
         if (dz === "error") failed = true;
-        const bpm = typeof dz === "object" ? { rawBpm: dz.bpm, bpm: normalizeTempo(dz.bpm, range) } : {};
+        const bpm = typeof dz === "object" ? { rawBpm: dz.bpm, bpm: fitTempo(dz.bpm, null) } : {};
         if (r) entry = { ...r, ...bpm, source: "reccobeats", fetchedAt: now };
         else if (typeof dz === "object") entry = { ...EMPTY, ...bpm, source: "deezer", fetchedAt: now };
         else entry = { ...EMPTY, source: "none", fetchedAt: now };

@@ -3,7 +3,7 @@ import type { TrackProfile } from "../data/profile";
 import { bpmCost, camelotDistance, energyTarget, orderTracks, pathCost, transitionCost } from "./order";
 import { DEFAULT_SPEC, type SetSpec } from "./spec";
 
-const spec: SetSpec = { ...DEFAULT_SPEC, energy: 0.6, wave: 0.1 };
+const spec: SetSpec = { ...DEFAULT_SPEC, energy: 0.6 };
 
 function mk(id: string, bpm: number | null, camelot: string | null = "8A", energy: number | null = 0.6): TrackProfile {
   return {
@@ -65,7 +65,7 @@ describe("orderTracks", () => {
 
   it("orders shuffled BPMs ascending", () => {
     const items = [120, 126, 122, 124].map((b) => mk(`t${b}`, b));
-    expect(orderTracks(items, { ...spec, wave: 0 }).map((p) => p.features.bpm)).toEqual([120, 122, 124, 126]);
+    expect(orderTracks(items, spec).map((p) => p.features.bpm)).toEqual([120, 122, 124, 126]);
   });
 
   it("handles 150 random profiles quickly without worsening the path", () => {

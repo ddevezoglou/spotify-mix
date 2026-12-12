@@ -19,7 +19,7 @@ const track = (id: string, artistId = "a1"): Track => ({
   id, uri: `spotify:track:${id}`, name: `n ${id}`, artists: "First, Second", artistIds: [artistId, "x"], durationSec: 200, isrc: null,
 });
 const tagsRes = (tags: string[]) => ({ ok: true, json: async () => ({ tags }) }) as unknown as Response;
-const opts = { bpmRange: [110, 150] as [number, number] };
+const opts = {};
 
 beforeEach(() => {
   localStorage.clear();
@@ -68,7 +68,7 @@ describe("buildProfiles", () => {
     workerFetch.mockResolvedValue(tagsRes(tags));
   };
 
-  it("has enough data with BPM and a vocabulary tag; tags are normalized", async () => {
+  it("has enough data with BPM and energy/valence; tags are normalized", async () => {
     setup(feat(), ["Deep House"]);
     const { profiles: [p] } = await buildProfiles([track("t1")], opts);
     expect(p.hasEnoughData).toBe(true);
@@ -77,21 +77,40 @@ describe("buildProfiles", () => {
     expect(workerFetch).toHaveBeenCalledWith("/tags?artist=First&track=n%20t1");
   });
 
-  it("is false with BPM but no tags", async () => {
-    setup(feat(), []);
-    expect((await buildProfiles([track("t1")], opts)).profiles[0].hasEnoughData).toBe(false);
-  });
-
-  it("is false with tags but no BPM", async () => {
-    setup(feat({ bpm: null }), ["deep house"]);
-    expect((await buildProfiles([track("t1")], opts)).profiles[0].hasEnoughData).toBe(false);
-  });
-
-  it("needs a vocabulary tag: other tags are kept but give no genre signal", async () => {
+  it("needs no genre tag: any playlist genre works", async () => {
+    setup(feat({ rawBpm: 100, bpm: 100 }), []);
+    expect((await buildProfiles([track("t1")], opts)).profiles[0].hasEnoughData).toBe(true);
+    localStorage.clear(); // the empty tag result above is cached for t1
     setup(feat(), ["Indietronica", "seen live"]);
     const { profiles: [p] } = await buildProfiles([track("t1")], opts);
-    expect(p.hasEnoughData).toBe(false);
+    expect(p.hasEnoughData).toBe(true);
     expect(p.tags).toEqual(["indietronica", "seen live"]);
+  });
+
+  it("is false without BPM", async () => {
+    setup(feat({ bpm: null, rawBpm: null }), ["deep house"]);
+    expect((await buildProfiles([track("t1")], opts)).profiles[0].hasEnoughData).toBe(false);
+  });
+
+  it("is false without both energy and valence", async () => {
+    setup(feat({ energy: null, valence: null }), ["deep house"]);
+    expect((await buildProfiles([track("t1")], opts)).profiles[0].hasEnoughData).toBe(false);
+    setup(feat({ energy: null }), []);
+    expect((await buildProfiles([track("t1")], opts)).profiles[0].hasEnoughData).toBe(true);
+  });
+
+  it("fits each BPM to the playlist's tempo centre (half/double time)", async () => {
+    getFeatures.mockResolvedValue(
+      new Map([
+        ["t1", feat({ rawBpm: 174, bpm: 174 })],
+        ["t2", feat({ rawBpm: 172, bpm: 172 })],
+        ["t3", feat({ rawBpm: 176, bpm: 176 })],
+        ["t4", feat({ rawBpm: 87, bpm: 87 })],
+      ]),
+    );
+    workerFetch.mockResolvedValue(tagsRes([]));
+    const { profiles } = await buildProfiles([track("t1"), track("t2"), track("t3"), track("t4")], opts);
+    expect(profiles.map((p) => p.features.bpm)).toEqual([174, 172, 176, 174]);
   });
 
   it("does not cache failed lookups (throw or non-OK)", async () => {

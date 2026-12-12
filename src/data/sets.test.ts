@@ -33,6 +33,7 @@ const plan = (name: string): SetPlan =>
       ],
     },
     coverage: COVERAGE,
+    genreNotes: { main: null, other: {} },
   }) as SetPlan;
 
 describe("sets", () => {
@@ -52,7 +53,7 @@ describe("sets", () => {
       shortfallMin: 2,
       coverage: COVERAGE,
       playlistUrl: "https://open.spotify.com/playlist/x",
-      excludedCounts: { "no-data": 0, bpm: 0, mood: 2, genre: 0, sound: 0, duplicate: 1 },
+      excludedCounts: { "no-data": 0, bpm: 0, mood: 2, vocals: 0, duplicate: 1 },
     });
     expect(s.items).toEqual([
       {

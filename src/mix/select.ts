@@ -1,16 +1,14 @@
-// Three-gate track selection: mood + genre + sound. A track must pass every gate.
+// Track selection: mood (energy + dark/bright) and vocals. A track must pass both gates.
+// There is no genre gate: the source playlist is the genre (design 2026-12-12).
 import type { TrackProfile } from "../data/profile";
-import { genreFamily, HOUSE_TECHNO, type GenreProfile } from "./genres";
-import type { SetSpec } from "./spec";
+import { ENERGY_WAVE, type SetSpec } from "./spec";
 
-export type ExcludeReason = "no-data" | "bpm" | "mood" | "genre" | "sound" | "duplicate";
-export interface Scored { profile: TrackProfile; mood: number; genre: number; sound: number; total: number }
+export type ExcludeReason = "no-data" | "bpm" | "mood" | "vocals" | "duplicate";
+export interface Scored { profile: TrackProfile; mood: number; vocals: number; total: number }
 export interface Selection { passed: Scored[]; excluded: { profile: TrackProfile; reason: ExcludeReason }[] }
 
 const MOOD_MIN = 0.5;
 const MAX_MOOD_TERM = 0.6; // each available mood term (energy, valence) must also stay within this distance
-const GENRE_MIN = 0.6;
-const SOUND_MIN = 0.5;
 const MISSING_TERM = 0.3;
 const SOME_VOCALS_MIN_INSTRUMENTALNESS = 0.2;
 
@@ -20,7 +18,7 @@ const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 function moodTerms(p: TrackProfile, spec: SetSpec): { energy: number | null; valence: number | null } {
   const { energy, valence } = p.features;
   return {
-    energy: energy === null ? null : clamp01(Math.max(0, Math.abs(energy - spec.energy) - spec.wave) / 0.4),
+    energy: energy === null ? null : clamp01(Math.max(0, Math.abs(energy - spec.energy) - ENERGY_WAVE) / 0.4),
     valence: valence === null ? null : clamp01(Math.abs(valence - spec.valence) / 0.5),
   };
 }
@@ -36,35 +34,21 @@ function moodPasses(p: TrackProfile, spec: SetSpec, mood: number): boolean {
   return mood >= MOOD_MIN && [t.energy, t.valence].every((x) => x === null || x <= MAX_MOOD_TERM);
 }
 
-function genreScore(p: TrackProfile, spec: SetSpec, g: GenreProfile): number {
-  const specFamilies = new Set(spec.genres.map((s) => genreFamily(s, g)).filter((f): f is string => f !== null));
-  let best = 0;
-  for (const tag of p.tags) {
-    if (spec.genres.includes(tag)) return 1;
-    const fam = genreFamily(tag, g);
-    if (fam !== null && specFamilies.has(fam)) best = 0.6;
-  }
-  return best;
-}
-
-function soundScore(p: TrackProfile, spec: SetSpec): number {
+/** 1 when the track meets the vocals choice, else 0. */
+function vocalsScore(p: TrackProfile, spec: SetSpec): number {
   const inst = p.features.instrumentalness;
   if (spec.vocals === "none" && !p.soundTags.includes("instrumental")) return 0;
   if (spec.vocals === "some" && inst !== null && inst < SOME_VOCALS_MIN_INSTRUMENTALNESS) return 0;
-  if (spec.soundTags.length === 0) return 1;
-  const have = p.soundTags.map((t) => t.toLowerCase());
-  const hits = spec.soundTags.filter((w) => have.some((t) => t.includes(w.toLowerCase()))).length;
-  return hits === 0 ? 0 : 0.5 + 0.5 * (hits / spec.soundTags.length);
+  return 1;
 }
 
-export function scoreTrack(p: TrackProfile, spec: SetSpec, g: GenreProfile = HOUSE_TECHNO): Scored {
+export function scoreTrack(p: TrackProfile, spec: SetSpec): Scored {
   const mood = moodScore(p, spec);
-  const genre = genreScore(p, spec, g);
-  const sound = soundScore(p, spec);
-  return { profile: p, mood, genre, sound, total: mood + genre + sound };
+  const vocals = vocalsScore(p, spec);
+  return { profile: p, mood, vocals, total: mood + vocals };
 }
 
-export function selectTracks(profiles: TrackProfile[], spec: SetSpec, g: GenreProfile = HOUSE_TECHNO): Selection {
+export function selectTracks(profiles: TrackProfile[], spec: SetSpec): Selection {
   const passed: Scored[] = [];
   const excluded: Selection["excluded"] = [];
   // Registries of PASSED tracks only, so an excluded copy never blocks a usable one.
@@ -77,8 +61,8 @@ export function selectTracks(profiles: TrackProfile[], spec: SetSpec, g: GenrePr
     if (!profile.hasEnoughData || (energy === null && valence === null)) { excluded.push({ profile, reason: "no-data" }); continue; }
     const bpm = profile.features.bpm;
     if (bpm === null || bpm < spec.bpm[0] || bpm > spec.bpm[1]) { excluded.push({ profile, reason: "bpm" }); continue; }
-    const s = scoreTrack(profile, spec, g);
-    const reason: ExcludeReason | null = !moodPasses(profile, spec, s.mood) ? "mood" : s.genre < GENRE_MIN ? "genre" : s.sound < SOUND_MIN ? "sound" : null;
+    const s = scoreTrack(profile, spec);
+    const reason: ExcludeReason | null = !moodPasses(profile, spec, s.mood) ? "mood" : s.vocals === 0 ? "vocals" : null;
     if (reason) { excluded.push({ profile, reason }); continue; }
     passed.push(s);
     ids.add(id);

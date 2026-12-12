@@ -43,7 +43,7 @@ function read(): SavedSet[] {
 }
 
 export function toSavedSet(plan: SetPlan, id: string, playlistUrl?: string): SavedSet {
-  const excludedCounts: Record<ExcludeReason, number> = { "no-data": 0, bpm: 0, mood: 0, genre: 0, sound: 0, duplicate: 0 };
+  const excludedCounts: Record<ExcludeReason, number> = { "no-data": 0, bpm: 0, mood: 0, vocals: 0, duplicate: 0 };
   for (const { reason } of plan.selection.excluded) excludedCounts[reason]++;
   return {
     id,

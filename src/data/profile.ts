@@ -1,5 +1,6 @@
-// Combines audio features with genre/sound tags into one profile per track.
-import { genreVocabulary } from "../mix/genres";
+// Combines audio features with Last.fm tags into one profile per track. Works for any genre: the
+// playlist is the genre, so no genre tag is required.
+import { fitTempo, tempoCenter } from "../mix/music";
 import type { Track } from "../spotify/api";
 import { getFeatures, type Features } from "./features";
 import { workerFetch } from "./worker";
@@ -9,7 +10,7 @@ export interface TrackProfile {
   features: Features;
   tags: string[]; // normalized Last.fm tags, lowercased, deduped (Spotify artist genres are empty in Dev Mode)
   soundTags: string[]; // tags + deriveSoundTags(features)
-  hasEnoughData: boolean; // features.bpm !== null && genre signal present
+  hasEnoughData: boolean; // features.bpm !== null && (energy or valence present)
 }
 
 const CACHE_KEY = "sm.tags.v1";
@@ -98,12 +99,11 @@ export interface FailedLookups {
 
 export async function buildProfiles(
   tracks: Track[],
-  opts: { bpmRange: [number, number]; onProgress?: (stage: string, done: number, total: number) => void },
+  opts: { onProgress?: (stage: string, done: number, total: number) => void } = {},
 ): Promise<{ profiles: TrackProfile[]; failed: FailedLookups }> {
   const { onProgress } = opts;
   const failedFeatures = new Set<string>();
   const features = await getFeatures(tracks, {
-    bpmRange: opts.bpmRange,
     onProgress: onProgress ? (d: number) => onProgress("features", d, tracks.length) : undefined,
     onFailure: (id) => failedFeatures.add(id),
   });
@@ -134,13 +134,15 @@ export async function buildProfiles(
   });
   saveCache(cache);
 
-  const vocab = new Set(genreVocabulary());
+  // Half/double-time readings are fitted to the playlist's own tempo centre, so any genre works.
+  const center = tempoCenter(tracks.map((t) => features.get(t.id)?.rawBpm));
   const profiles = tracks.map((track) => {
-    const f = features.get(track.id) as Features;
+    const raw = features.get(track.id) as Features;
+    const f: Features = { ...raw, bpm: raw.rawBpm ? fitTempo(raw.rawBpm, center) : null };
     const tags = [...new Set(tagsById.get(track.id) ?? [])];
     const soundTags = [...new Set([...tags, ...deriveSoundTags(f)])];
-    const genreSignal = tags.some((t) => vocab.has(t));
-    return { track, features: f, tags, soundTags, hasEnoughData: f.bpm !== null && genreSignal };
+    const hasEnoughData = f.bpm !== null && (f.energy !== null || f.valence !== null);
+    return { track, features: f, tags, soundTags, hasEnoughData };
   });
   return { profiles, failed: { features: failedFeatures.size, tags: failedTags.size } };
 }

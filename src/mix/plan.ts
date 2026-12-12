@@ -3,6 +3,7 @@ import type { TrackProfile } from "../data/profile";
 import { HOUSE_TECHNO, type GenreProfile } from "./genres";
 import { planSegment, type Segment } from "./music";
 import { orderTracks, transitionCost } from "./order";
+import { otherGenreNotes, type GenreNotes } from "./outliers";
 import { selectTracks, type Selection } from "./select";
 import type { SetSpec } from "./spec";
 
@@ -28,6 +29,7 @@ export interface SetPlan {
   shortfallMin: number;
   selection: Selection;
   coverage: Coverage;
+  genreNotes: GenreNotes; // "possibly another genre" notes over all source tracks; they never exclude
 }
 
 /** Data coverage over ALL source profiles, one per track id. A genre signal means the track has at least one tag. */
@@ -64,7 +66,7 @@ function arrange(taken: TrackProfile[], spec: SetSpec, g: GenreProfile): SetItem
 const totalOf = (items: SetItem[]) => items.reduce((acc, it) => acc + length(it.segment), 0);
 
 export function planSet(profiles: TrackProfile[], spec: SetSpec, g: GenreProfile = HOUSE_TECHNO, failed = 0): SetPlan {
-  const selection = selectTracks(profiles, spec, g);
+  const selection = selectTracks(profiles, spec);
   const targetSec = spec.durationMin * 60;
   const passed = selection.passed.map((s) => s.profile);
 
@@ -86,5 +88,5 @@ export function planSet(profiles: TrackProfile[], spec: SetSpec, g: GenreProfile
   }
 
   const shortfallMin = Math.max(0, Math.ceil((targetSec - totalSec) / 60));
-  return { spec, items, totalSec, shortfallMin, selection, coverage: computeCoverage(profiles, failed) };
+  return { spec, items, totalSec, shortfallMin, selection, coverage: computeCoverage(profiles, failed), genreNotes: otherGenreNotes(profiles) };
 }

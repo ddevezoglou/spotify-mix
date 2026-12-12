@@ -1,4 +1,3 @@
-import { HOUSE_TECHNO } from "../mix/genres";
 import { validateSpec, type CutStyle, type SetSpec, type Vocals } from "../mix/spec";
 
 interface Props {
@@ -14,9 +13,6 @@ export function SpecForm({ value, onChange }: Props) {
   const num = (v: string, fallback: number) => (v === "" || Number.isNaN(Number(v)) ? fallback : Number(v));
   const errors = validateSpec(value);
 
-  const toggleGenre = (g: string) =>
-    set({ genres: value.genres.includes(g) ? value.genres.filter((x) => x !== g) : [...value.genres, g] });
-
   return (
     <div className="card">
       <h2>Προδιαγραφές set</h2>
@@ -27,21 +23,11 @@ export function SpecForm({ value, onChange }: Props) {
         </label>
       </p>
 
-      <h3>Είδη</h3>
-      {Object.entries(HOUSE_TECHNO.families).map(([family, tags]) => (
-        <div key={family} className="row">
-          <b>{family}</b>
-          {tags.map((g) => (
-            <label key={g}>
-              <input type="checkbox" checked={value.genres.includes(g)} onChange={() => toggleGenre(g)} /> {g}
-            </label>
-          ))}
-        </div>
-      ))}
+      <p className="muted">Το είδος είναι η playlist που διαλέγεις: το set κρατά μόνο τη διάθεση που ορίζεις εδώ.</p>
 
       <div className="row">
         <label>
-          BPM από{" "}
+          BPM (προαιρετικά, 60–200) από{" "}
           <input type="number" value={value.bpm[0]} onChange={(e) => set({ bpm: [num(e.target.value, value.bpm[0]), value.bpm[1]] })} />
         </label>
         <label>
@@ -62,13 +48,6 @@ export function SpecForm({ value, onChange }: Props) {
           <input type="range" min={0} max={1} step={0.05} value={value.valence} onChange={(e) => set({ valence: Number(e.target.value) })} />
         </label>
       </p>
-      <p>
-        <label>
-          Κύματα ({value.wave.toFixed(2)}){" "}
-          <input type="range" min={0} max={0.3} step={0.01} value={value.wave} onChange={(e) => set({ wave: Number(e.target.value) })} />
-        </label>
-      </p>
-
       <div className="row">
         <b>Φωνητικά</b>
         {VOCALS.map(([v, label]) => (
@@ -77,16 +56,6 @@ export function SpecForm({ value, onChange }: Props) {
           </label>
         ))}
       </div>
-
-      <p>
-        <label>
-          Λέξεις ήχου (χωρισμένες με κόμμα){" "}
-          <input
-            defaultValue={value.soundTags.join(", ")}
-            onChange={(e) => set({ soundTags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })}
-          />
-        </label>
-      </p>
 
       <p>
         <label>

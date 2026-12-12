@@ -4,7 +4,7 @@ import type { Features } from "../data/features";
 import { scoreTrack, selectTracks } from "./select";
 import { DEFAULT_SPEC, type SetSpec } from "./spec";
 
-const spec: SetSpec = { ...DEFAULT_SPEC, genres: ["deep house"], bpm: [120, 126], energy: 0.6, wave: 0.1, valence: 0.5, vocals: "any" };
+const spec: SetSpec = { ...DEFAULT_SPEC, bpm: [120, 126], energy: 0.6, valence: 0.5, vocals: "any" };
 
 interface Opts {
   id?: string; isrc?: string | null; hasEnoughData?: boolean; bpm?: number | null; tags?: string[];
@@ -47,9 +47,9 @@ describe("selectTracks", () => {
     expect(s.passed).toHaveLength(1);
     expect(s.excluded.map((e) => e.reason)).toEqual(["duplicate", "duplicate"]);
   });
-  it("excludes a track that matches mood and genre but not sound", () => {
-    const p = mk({ tags: ["deep house"], energy: 0.6, valence: 0.5, instrumentalness: 0.05 });
-    expect(selectTracks([p], { ...spec, vocals: "none" }).excluded[0].reason).toBe("sound");
+  it("excludes a track that matches the mood but not the vocals choice", () => {
+    const p = mk({ energy: 0.6, valence: 0.5, instrumentalness: 0.05 });
+    expect(selectTracks([p], { ...spec, vocals: "none" }).excluded[0].reason).toBe("vocals");
   });
   it("excludes tracks without enough data with reason no-data", () => {
     expect(reasons(mk({ hasEnoughData: false }))).toEqual(["no-data"]);
@@ -57,15 +57,16 @@ describe("selectTracks", () => {
   it("excludes bpm out of range before mood", () => {
     expect(reasons(mk({ bpm: 140, energy: 0, valence: 1 }))).toEqual(["bpm"]);
   });
-  it("excludes on mood, then genre", () => {
+  it("excludes on mood; genre tags never exclude (the playlist is the genre)", () => {
     expect(reasons(mk({ energy: 0.1, valence: 0.9 }))).toEqual(["mood"]);
-    expect(reasons(mk({ tags: ["jazz"] }))).toEqual(["genre"]);
+    expect(reasons(mk({ tags: ["jazz"] }))).toEqual([]);
+    expect(reasons(mk({ tags: [] }))).toEqual([]);
   });
   it("some-vocals rejects instrumentalness below 0.2 even though the profile carries a vocal tag", () => {
     const s = { ...spec, vocals: "some" as const };
     const vocalHeavy = mk({ instrumentalness: 0.1 });
     expect(vocalHeavy.soundTags).toContain("vocal");
-    expect(reasons(vocalHeavy, s)).toEqual(["sound"]);
+    expect(reasons(vocalHeavy, s)).toEqual(["vocals"]);
     expect(reasons(mk({ instrumentalness: 0.2 }), s)).toEqual([]);
     expect(reasons(mk({ instrumentalness: 0.6 }), s)).toEqual([]);
     expect(reasons(mk({ instrumentalness: null }), s)).toEqual([]);
@@ -81,7 +82,7 @@ describe("selectTracks", () => {
   });
   it("excludes on mood when one term is far even if the mean passes", () => {
     // energy term (0.45 - 0.1) / 0.4 = 0.875, mean mood 0.5625
-    expect(reasons(mk({ energy: 0.15, valence: 0.5 }), { ...spec, energy: 0.6, wave: 0.1 })).toEqual(["mood"]);
+    expect(reasons(mk({ energy: 0.15, valence: 0.5 }), { ...spec, energy: 0.6 })).toEqual(["mood"]);
     // valence term 0.45 / 0.5 = 0.9, mean mood 0.55
     expect(reasons(mk({ energy: 0.6, valence: 0.65 }), { ...spec, valence: 0.2 })).toEqual(["mood"]);
   });
@@ -100,22 +101,16 @@ describe("selectTracks", () => {
 });
 
 describe("scoreTrack", () => {
-  it("accepts same-family genre at 0.6", () => {
-    expect(scoreTrack(mk({ tags: ["tech house"] }), { ...spec, genres: ["deep house"] }).genre).toBe(0.6);
-  });
-  it("scores exact genre match at 1", () => {
-    expect(scoreTrack(mk(), spec).genre).toBe(1);
-  });
-  it("energy inside the wave band scores full mood", () => {
-    expect(scoreTrack(mk({ energy: 0.68, valence: 0.5 }), { ...spec, energy: 0.6, wave: 0.1 }).mood).toBe(1);
+  it("energy inside the fixed wave band (±0.1) scores full mood", () => {
+    expect(scoreTrack(mk({ energy: 0.68, valence: 0.5 }), { ...spec, energy: 0.6 }).mood).toBe(1);
   });
   it("missing features: both missing fails mood, one missing counts 0.3", () => {
     expect(scoreTrack(mk({ energy: null, valence: null }), spec).mood).toBeCloseTo(0.4);
     expect(scoreTrack(mk({ energy: null, valence: 0.5 }), spec).mood).toBeCloseTo(0.85);
   });
-  it("sound words map to 0.5 + 0.5 * share", () => {
-    const s = { ...spec, soundTags: ["dark", "deep"] };
-    expect(scoreTrack(mk({ soundTags: ["dark"] }), s).sound).toBeCloseTo(0.75);
-    expect(scoreTrack(mk({ soundTags: ["bright"] }), s).sound).toBe(0);
+  it("vocals score is 1 when the choice is met, 0 otherwise", () => {
+    expect(scoreTrack(mk({ instrumentalness: 0.8 }), { ...spec, vocals: "none" }).vocals).toBe(1);
+    expect(scoreTrack(mk({ instrumentalness: 0.1 }), { ...spec, vocals: "none" }).vocals).toBe(0);
+    expect(scoreTrack(mk(), spec).vocals).toBe(1);
   });
 });

@@ -9,8 +9,7 @@ const REASONS: Record<ExcludeReason, string> = {
   "no-data": "λείπουν στοιχεία",
   bpm: "εκτός BPM",
   mood: "διάθεση",
-  genre: "είδος",
-  sound: "ήχος",
+  vocals: "φωνητικά",
   duplicate: "διπλό",
 };
 
@@ -31,7 +30,8 @@ interface Props {
 }
 
 export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
-  const { spec, items, coverage, shortfallMin, selection } = plan;
+  const { spec, items, coverage, shortfallMin, selection, genreNotes } = plan;
+  const otherCount = items.filter((it) => genreNotes.other[it.profile.track.id]).length;
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { savedId, created, added, done } = meta;
@@ -52,7 +52,7 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
     try {
       let pl = created;
       if (!pl) {
-        const description = `Spotify Mix · ${spec.genres.join(", ")} · ${spec.bpm[0]}–${spec.bpm[1]} BPM · ${spec.durationMin}′`;
+        const description = `Spotify Mix · ${spec.bpm[0]}–${spec.bpm[1]} BPM · ${spec.durationMin}′`;
         pl = await createPlaylist(spec.name, description);
         onMeta({ created: pl }); // keep the link even if adding items fails; a retry reuses this playlist
       }
@@ -102,8 +102,17 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
           </p>
         )}
         <p className="muted">
-          Από {coverage.total} tracks: {coverage.withBpm} με BPM, {coverage.withGenre} με tags είδους.
+          Από {coverage.total} tracks: {coverage.withBpm} με BPM, {coverage.withGenre} με tags από το Last.fm.
         </p>
+        {items.length === 0 && (
+          <p className="error">Κανένα track δεν πέρασε τα φίλτρα. Δες παρακάτω το «Αποκλείστηκαν» για την αιτία.</p>
+        )}
+        {otherCount > 0 && (
+          <p className="muted">
+            {otherCount} από τα tracks του set ίσως είναι άλλο είδος από το κύριο της playlist ({genreNotes.main}). Σημειώνονται
+            παρακάτω· δεν αποκλείστηκαν.
+          </p>
+        )}
         {shortfallMin > 0 && (
           <p className="muted">
             Βρέθηκαν tracks για {spec.durationMin - shortfallMin} λεπτά από τα {spec.durationMin} που ζήτησες. Δεν γεμίσαμε με
@@ -131,6 +140,9 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
                 <td>{i + 1}</td>
                 <td>
                   {it.profile.track.name} <span className="muted">{it.profile.track.artists}</span>
+                  {genreNotes.other[it.profile.track.id] && (
+                    <span className="note"> · πιθανώς {genreNotes.other[it.profile.track.id]}</span>
+                  )}
                 </td>
                 <td>{it.profile.features.bpm !== null ? Math.round(it.profile.features.bpm) : "—"}</td>
                 <td>{it.profile.features.camelot ?? "—"}</td>

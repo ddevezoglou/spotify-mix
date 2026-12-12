@@ -3,7 +3,7 @@ import type { TrackProfile } from "../data/profile";
 import { computeCoverage, planSet } from "./plan";
 import { DEFAULT_SPEC, type SetSpec } from "./spec";
 
-const spec: SetSpec = { ...DEFAULT_SPEC, genres: ["deep house"], bpm: [118, 135], energy: 0.6, wave: 0.1, valence: 0.5, vocals: "any", durationMin: 30, cutStyle: "fast" };
+const spec: SetSpec = { ...DEFAULT_SPEC, bpm: [118, 135], energy: 0.6, valence: 0.5, vocals: "any", durationMin: 30, cutStyle: "fast" };
 
 function mk(id: string, o: { bpm?: number | null; tags?: string[]; hasEnoughData?: boolean; camelot?: string; energy?: number | null; valence?: number | null } = {}): TrackProfile {
   const bpm = o.bpm === undefined ? 128 : o.bpm;
@@ -20,10 +20,16 @@ function mk(id: string, o: { bpm?: number | null; tags?: string[]; hasEnoughData
 
 describe("planSet", () => {
   it("reports shortfall instead of padding", () => {
-    const plan = planSet([mk("a"), mk("b"), mk("c", { tags: ["jazz"] })], { ...spec, durationMin: 60 });
+    const plan = planSet([mk("a"), mk("b"), mk("c", { energy: 0.05, valence: 0.95 })], { ...spec, durationMin: 60 });
     expect(plan.items).toHaveLength(2);
     expect(plan.shortfallMin).toBeGreaterThan(0);
     expect(plan.totalSec).toBeCloseTo(240, 5);
+  });
+  it("notes tracks tagged as another genre without excluding them", () => {
+    const profiles = [...Array.from({ length: 6 }, (_, i) => mk(`h${i}`, { tags: ["house"] })), mk("r", { tags: ["rock"] })];
+    const plan = planSet(profiles, spec);
+    expect(plan.genreNotes).toEqual({ main: "electronic", other: { r: "rock" } });
+    expect(plan.items.map((i) => i.profile.track.id)).toContain("r");
   });
   it("stops adding tracks once the duration is reached", () => {
     const profiles = Array.from({ length: 40 }, (_, i) => mk(`t${i}`));

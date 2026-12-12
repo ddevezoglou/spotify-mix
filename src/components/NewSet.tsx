@@ -57,7 +57,6 @@ export function NewSet({ myId, form, onForm, onPlan }: Props) {
           ? await getSavedTracks((n) => setProgress(`${LOADING} ${n}`))
           : await getPlaylistTracks(playlistId, (n) => setProgress(`${LOADING} ${n}`));
       const { profiles, failed } = await buildProfiles(tracks, {
-        bpmRange: HOUSE_TECHNO.bpmRange,
         onProgress: (stage, done, total) => setProgress(`${STAGES[stage] ?? stage} ${done}/${total}`),
       });
       onPlan(planSet(profiles, spec, HOUSE_TECHNO, failed.features + failed.tags));

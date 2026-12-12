@@ -1,22 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { normalizeTempo, toCamelot, barSeconds, planSegment } from "./music";
+import { fitTempo, tempoCenter, toCamelot, barSeconds, planSegment } from "./music";
 
-describe("normalizeTempo", () => {
-  it("keeps tempo already in range", () => {
-    expect(normalizeTempo(128)).toBe(128);
+describe("tempoCenter", () => {
+  it("is the median of the readings folded into 70–180", () => {
+    expect(tempoCenter([124, 62, 248, 126, null])).toBe(124);
+    expect(tempoCenter([100, 96, 104])).toBe(100);
+    expect(tempoCenter([174, 172, 87])).toBe(172);
   });
-  it("doubles half-time readings", () => {
-    expect(normalizeTempo(60.004)).toBeCloseTo(120.008);
+  it("is null without readings", () => {
+    expect(tempoCenter([null, 0])).toBeNull();
   });
-  it("halves double-time readings", () => {
-    expect(normalizeTempo(256)).toBe(128);
+});
+
+describe("fitTempo", () => {
+  it("keeps a reading that is already near the playlist centre", () => {
+    expect(fitTempo(128, 124)).toBe(128);
+    expect(fitTempo(98, 100)).toBe(98);
   });
-  it("returns null when no octave fits the range", () => {
-    expect(normalizeTempo(196)).toBeNull();
+  it("doubles half-time and halves double-time readings towards the centre", () => {
+    expect(fitTempo(62, 124)).toBe(124);
+    expect(fitTempo(256, 124)).toBe(128);
+    expect(fitTempo(87, 174)).toBe(174);
   });
-  it("returns null for missing tempo", () => {
-    expect(normalizeTempo(0)).toBeNull();
-    expect(normalizeTempo(undefined)).toBeNull();
+  it("works for any genre's tempo, not only house", () => {
+    expect(fitTempo(100, 100)).toBe(100);
+    expect(fitTempo(174, 174)).toBe(174);
+    expect(fitTempo(75, 80)).toBe(75);
+  });
+  it("folds into 70–180 when there is no centre", () => {
+    expect(fitTempo(60, null)).toBe(120);
+    expect(fitTempo(196, null)).toBe(98);
+  });
+  it("returns null for a missing tempo", () => {
+    expect(fitTempo(0, 120)).toBeNull();
+    expect(fitTempo(null, 120)).toBeNull();
+    expect(fitTempo(undefined, null)).toBeNull();
   });
 });
 
