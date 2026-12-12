@@ -15,7 +15,9 @@ export interface PlaybackState {
 /**
  * One playback device.
  * - `state()` returns null rather than throwing on transient errors (a throw is treated as null).
- *   While it stays null the engine dead-reckons the position, so cuts stay on time.
+ *   For up to LOST_STATE_MS the engine dead-reckons the position, so cuts stay on time. Longer
+ *   than that (after a play succeeded) means the device is no longer active (e.g. playback moved
+ *   to a phone): the engine stops cutting, like for a foreign track, and reports "lost".
  * - `play()` should settle (resolve or reject) within a few seconds: the engine never sends a new
  *   play while an earlier one is still pending (it gives up waiting after START_TIMEOUT_MS).
  * - A rejected `setVolume`/`pause`/`resume` is reported through `onError`; the engine carries on.
@@ -48,8 +50,13 @@ export interface EngineOptions {
   onProgress?(index: number, positionSec: number): void;
   onTransition?(t: TransitionTiming): void;
   onError?(message: string): void;
-  onDesync?(kind: "jumped" | "foreign", index: number | null): void;
-  onEnd?(): void; // the set ran to its end (not after stop() or a foreign track)
+  /** jumped: following a set track started elsewhere. foreign/lost: the engine halted. */
+  onDesync?(kind: "jumped" | "foreign" | "lost", index: number | null): void;
+  /** MAX_FAILED_STARTS starts failed in a row: the engine halted at `index` (no onEnd). */
+  onStall?(index: number): void;
+  /** The pause state changed (pause()/resume(), or a resume from another app). */
+  onPausedChange?(paused: boolean): void;
+  onEnd?(): void; // the set ran to its end (not after stop(), a desync or a stall)
 }
 
 export interface SetController {
@@ -70,6 +77,7 @@ const START_TIMEOUT_MS = 8000;
 const INITIAL_LATENCY_MS = 300;
 const ENDED_MARGIN_MS = 500;
 const LOST_STATE_MS = 5000;
+const MAX_FAILED_STARTS = 3;
 
 interface PlayHandle {
   index: number;
@@ -119,7 +127,8 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
   let current = -1; // item the engine is loading or playing
   const inflight = new Set<PlayHandle>();
   let nullSince: number | null = null;
-  let lostReported = false;
+  let lastOkAt: number | null = null; // when a play last succeeded (the device was active then)
+  let pauseSeen = false; // the device was seen paused since pause(): a later "playing" is a resume elsewhere
 
   const latencyMs = () => (latencies.length ? median(latencies) : INITIAL_LATENCY_MS);
   // Each value is held for one fast tick, so it is the ramp's level at the *end* of that tick:
@@ -128,19 +137,30 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
   const skipLevel = (skipAt: number | null, t: number) =>
     skipAt === null ? opts.volume : opts.volume * clamp01(1 - (t - skipAt) / SKIP_FADE_MS);
 
-  /** Reads the device state; reports once when it has been missing for LOST_STATE_MS. */
+  /**
+   * Reads the device state. Missing for more than LOST_STATE_MS since a play succeeded: the device
+   * is gone, so halt (callers check `stopped` right after) and hand the volume back.
+   */
   async function readState(): Promise<(PlaybackState & { uri: string }) | null> {
     const s = await driver.state().catch(() => null);
     const t = clock.now();
-    if (s?.uri) [nullSince, lostReported] = [null, false];
+    if (s?.uri) nullSince = null;
     else {
       nullSince ??= t;
-      if (t - nullSince >= LOST_STATE_MS && !lostReported && !stopped) {
-        lostReported = true;
-        opts.onError?.("Η συσκευή δεν δίνει θέση αναπαραγωγής. Τα κοψίματα συνεχίζουν με εκτίμηση.");
+      if (lastOkAt !== null && t - Math.max(nullSince, lastOkAt) > LOST_STATE_MS && !stopped) {
+        halt();
+        opts.onDesync?.("lost", null);
+        void attempt(() => driver.setVolume(opts.volume));
       }
     }
     return s?.uri ? { ...s, uri: s.uri } : null;
+  }
+
+  function setPaused(p: boolean) {
+    if (paused === p) return;
+    paused = p;
+    if (p) pauseSeen = false;
+    opts.onPausedChange?.(p);
   }
 
   function halt() {
@@ -182,7 +202,7 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
         h.calledAt = clock.now();
         try {
           await driver.play(uri, Math.round(segment.startSec * 1000));
-          [h.ok, h.okAt] = [true, clock.now()];
+          [h.ok, h.okAt, lastOkAt] = [true, clock.now(), clock.now()];
           // Landed after the engine gave up on it (stop, timeout, desync): don't let it play on.
           if (h.abandoned && (stopped || current !== i)) await attempt(() => driver.pause());
           return;
@@ -260,7 +280,19 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     for (;;) {
       if (stopped) return STOP;
       if (paused) {
+        // Keep watching the device: it may be resumed or changed from another Spotify app.
         pausedAt ??= clock.now();
+        const s = await readState();
+        if (stopped) return STOP;
+        if (s && s.uri !== it.uri) {
+          if (!s.paused) setPaused(false);
+          return desync(s.uri, s.positionMs, clock.now(), i);
+        }
+        if (s?.paused) pauseSeen = true;
+        else if (s && pauseSeen) {
+          setPaused(false); // resumed elsewhere: the cut logic picks up from here
+          continue;
+        }
         await clock.sleep(TICK_SLOW);
         continue;
       }
@@ -358,6 +390,7 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
       // Never two loads at once: let an abandoned request settle first (bounded).
       const since = clock.now();
       while (inflight.size && !stopped && clock.now() - since < START_TIMEOUT_MS) await clock.sleep(TICK_FAST);
+      if (stopped) return STOP; // stop() already restored the volume: don't zero it again
       await setVol(0);
       if (stopped) return STOP;
       h = sendPlay(i);
@@ -376,18 +409,28 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     let i = opts.startIndex ?? 0;
     let prev: Outgoing | null = null;
     let landed: Audible | null = null; // after a jump: the track is already playing
+    let failures = 0; // consecutive failed starts
     while (i < items.length) {
       current = i;
       opts.onTrack?.(i);
       let r: Wait | Outcome = landed ? { kind: "audible", a: landed } : await start(i, prev);
       landed = null;
       if (r.kind === "audible") {
-        prev = null;
+        [prev, failures] = [null, 0];
         r = await runItem(i, r.a);
       }
       if (r.kind === "stop") return;
       if (r.kind === "end") break;
       if (r.kind === "failed") {
+        if (++failures >= MAX_FAILED_STARTS) {
+          // Probably an outage: don't burn through the set. Halt here; the session stays resumable.
+          halt();
+          await attempt(() => driver.pause());
+          await attempt(() => driver.setVolume(opts.volume));
+          opts.onError?.(`Δεν ξεκίνησε το «${items[i].name}». Σταμάτησα μετά από ${failures} αποτυχίες στη σειρά.`);
+          opts.onStall?.(i);
+          return;
+        }
         opts.onError?.(`Δεν ξεκίνησε το «${items[i].name}». Πάμε στο επόμενο.`);
         i++;
         continue;
@@ -415,19 +458,20 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     stop() {
       if (stopped) return;
       halt();
+      // Restore the volume even when pause rejects: never leave the user's device at 0.
       void driver
         .pause()
-        .then(() => driver.setVolume(opts.volume))
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => driver.setVolume(opts.volume).catch(() => {}));
     },
     async pause() {
       if (stopped || paused) return;
-      paused = true;
-      if (!(await attempt(() => driver.pause()))) paused = false;
+      setPaused(true);
+      if (!(await attempt(() => driver.pause()))) setPaused(false);
     },
     async resume() {
       if (stopped || !paused) return;
-      if (await attempt(() => driver.resume())) paused = false;
+      if (await attempt(() => driver.resume())) setPaused(false);
     },
     skip() {
       skipRequested = true;

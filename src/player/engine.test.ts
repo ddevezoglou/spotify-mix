@@ -29,6 +29,8 @@ function setup(items: PlayItem[], driverOpts: Partial<FakeDriverOptions> = {}, e
     transitions: [] as TransitionTiming[],
     errors: [] as string[],
     desyncs: [] as [string, number | null][],
+    stalls: [] as number[],
+    pausedChanges: [] as boolean[],
     ended: false,
   };
   const ctl = runSet(driver, items, {
@@ -41,6 +43,8 @@ function setup(items: PlayItem[], driverOpts: Partial<FakeDriverOptions> = {}, e
     onError: (m) => ev.errors.push(m),
     onDesync: (k, i) => ev.desyncs.push([k, i]),
     onEnd: () => (ev.ended = true),
+    onStall: (i) => ev.stalls.push(i),
+    onPausedChange: (p) => ev.pausedChanges.push(p),
     ...extra,
   });
   return { clock, driver, ctl, ev };
@@ -246,18 +250,37 @@ describe("runSet", () => {
     expect(ev.ended).toBe(true);
   });
 
-  it("keeps cutting on time when the device state is lost", async () => {
-    const { clock, driver, ev } = setup([A, B]);
-    await clock.run(playingAt(driver, A, 15000));
+  it("dead-reckons a short state loss, then stops when it lasts", async () => {
+    const { clock, driver, ev } = setup([A, B, C]);
+    await clock.run(playingAt(driver, A, 37000));
     driver.stateNull = true; // playback goes on, state() returns null from now on
     await clock.run();
-    expect(ev.errors).toHaveLength(1);
+    // Inside the LOST_STATE_MS window the cut still lands on time by dead reckoning...
     expect(Math.abs(silencedAt(driver, A) - 40000)).toBeLessThanOrEqual(250);
-    expect(driver.plays).toEqual([
-      { uri: A.uri, positionMs: 10000 },
-      { uri: B.uri, positionMs: 20000 },
-    ]);
-    expect(Math.abs(silencedAt(driver, B) - 50000)).toBeLessThanOrEqual(250);
+    // ...but a state that stays missing means the device is gone: no more plays, volume back.
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+    expect(ev.desyncs).toEqual([["lost", null]]);
+    expect(driver.volume).toBe(0.8);
+    expect(ev.ended).toBe(false);
+  });
+
+  it("stops cutting when the device goes inactive (no further plays)", async () => {
+    const { clock, driver, ev } = setup([A, B, C]);
+    await clock.run(playingAt(driver, A, 15000));
+    driver.stateNull = true; // e.g. the user moved playback to a phone
+    const mark = driver.log.length;
+    await clock.run();
+    expect(ev.desyncs).toEqual([["lost", null]]);
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
+    const after = driver.log.slice(mark).filter((e) => e.kind === "play" || e.kind === "volume");
+    expect(after.map((e) => [e.kind, (e as { v?: number }).v])).toEqual([["volume", 0.8]]);
+    expect(ev.ended).toBe(false);
+  });
+
+  it("does not treat a slow first load as a lost device", async () => {
+    const { clock, ev } = setup([A, B], { latencyMs: 6000 });
+    await clock.run();
+    expect(ev.desyncs).toEqual([]);
     expect(ev.ended).toBe(true);
   });
 
@@ -343,5 +366,92 @@ describe("runSet", () => {
     await clock.run();
     expect(ev.errors).toHaveLength(1);
     expect(ev.ended).toBe(true);
+  });
+
+  it("stalls after 3 consecutive failed starts", async () => {
+    const D = item("D", 10, 40);
+    const E = item("E", 10, 40);
+    const fail = { [B.uri]: 2, [C.uri]: 2, [D.uri]: 2 };
+    const { clock, driver, ev } = setup([A, B, C, D, E], { failPlays: fail });
+    await clock.run();
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri, B.uri, C.uri, C.uri, D.uri, D.uri]);
+    expect(ev.stalls).toEqual([3]);
+    expect(ev.tracks.at(-1)).toBe(3);
+    expect(ev.ended).toBe(false);
+    expect(ev.errors).toHaveLength(3);
+    expect(driver.snapshot()).toMatchObject({ uri: A.uri, paused: true });
+    expect(driver.volume).toBe(0.8);
+  });
+
+  it("a successful start resets the failure count", async () => {
+    const [D, E, F, G] = ["D", "E", "F", "G"].map((id) => item(id, 10, 40));
+    const fail = { [B.uri]: 2, [C.uri]: 2, [E.uri]: 2, [F.uri]: 2 };
+    const { clock, driver, ev } = setup([A, B, C, D, E, F, G], { failPlays: fail });
+    await clock.run();
+    expect(ev.stalls).toEqual([]);
+    expect(driver.plays.at(-1)?.uri).toBe(G.uri);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("notices a resume from another app while paused", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 20000));
+    await ctl.pause();
+    await clock.advanceTo(clock.now() + 2000);
+    driver.userResume();
+    await clock.run(undefined, 300_000);
+    expect(ev.pausedChanges).toEqual([true, false]);
+    expect(Math.abs(silencedAt(driver, A) - 40000)).toBeLessThanOrEqual(250);
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("stops on a foreign track started elsewhere while paused", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 20000));
+    await ctl.pause();
+    await clock.advanceTo(clock.now() + 2000);
+    driver.userPlay("spotify:track:other", 0);
+    await clock.run(undefined, 300_000);
+    expect(ev.desyncs).toEqual([["foreign", null]]);
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
+    expect(ev.ended).toBe(false);
+  });
+
+  it("follows a set track started elsewhere while paused", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B, C]);
+    await clock.run(playingAt(driver, A, 20000));
+    await ctl.pause();
+    await clock.advanceTo(clock.now() + 2000);
+    driver.userPlay(C.uri, 30000);
+    await clock.run(undefined, 300_000);
+    expect(ev.desyncs).toEqual([["jumped", 2]]);
+    expect(ev.pausedChanges).toEqual([true, false]);
+    expect(Math.abs(silencedAt(driver, C) - 60000)).toBeLessThanOrEqual(250);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("stop while waiting for an abandoned load leaves the volume restored", async () => {
+    // Volume writes fail during A's fade, so the engine's last known volume stays above 0. B's play
+    // hangs 9 s: after 8 s the engine gives up and C's start waits for B to settle. Stop then.
+    const { clock, driver, ctl, ev } = setup([A, B, C], { slowPlays: { [B.uri]: 9000 } });
+    await clock.run(playingAt(driver, A, 39500));
+    driver.failVolumes = 1e6;
+    await clock.run(() => ev.errors.length === 2); // the volume failure, then B's failed start
+    driver.failVolumes = 0;
+    ctl.stop();
+    await clock.run();
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+    expect(driver.volume).toBe(0.8);
+  });
+
+  it("stop restores the volume even when pause fails", async () => {
+    const { clock, driver, ctl } = setup([A, B], { latencyMs: 600 });
+    await clock.run(() => driver.plays.length === 2);
+    expect(driver.volume).toBeLessThan(0.8);
+    driver.failPause = true;
+    ctl.stop();
+    await clock.run();
+    expect(driver.volume).toBe(0.8);
   });
 });

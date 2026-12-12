@@ -139,6 +139,12 @@ export class FakeDriver implements PlaybackDriver {
     this.switchTo(uri, positionMs, true);
   }
 
+  /** Someone resumes the paused device from another Spotify app (takes effect at once). */
+  userResume(): void {
+    if (this.cur?.paused) this.cur = { ...this.cur, baseT: this.clock.now(), paused: false };
+    this.log.push({ t: this.clock.now(), kind: "resume" });
+  }
+
   async setVolume(v: number): Promise<void> {
     if (this.failVolumes > 0) {
       this.failVolumes--;

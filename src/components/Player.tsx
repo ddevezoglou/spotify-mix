@@ -23,6 +23,14 @@ import { mmss } from "./format";
 
 const SET_VOLUME = 0.8;
 
+/** Why the engine halted mid-set; each shows «Συνέχισε το set». */
+type Halt = "foreign" | "lost" | "stall";
+const HALT_TEXT: Record<Halt, string> = {
+  foreign: "Παίζει κάτι εκτός set. Τα κοψίματα σταμάτησαν.",
+  lost: "Η αναπαραγωγή δεν είναι πια σε αυτό το tab (π.χ. πήγε σε άλλη συσκευή). Τα κοψίματα σταμάτησαν.",
+  stall: "Η αναπαραγωγή σταμάτησε: 3 tracks στη σειρά δεν ξεκίνησαν (πρόβλημα σύνδεσης;).",
+};
+
 interface Props {
   setId: string;
   sessionId?: string;
@@ -41,7 +49,7 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [initFailed, setInitFailed] = useState(false);
-  const [foreign, setForeign] = useState(false);
+  const [halted, setHalted] = useState<Halt | null>(null);
   const [notSaved, setNotSaved] = useState(false);
   const [starting, setStarting] = useState(true);
 
@@ -73,7 +81,7 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
     const driver = driverRef.current;
     if (!driver) return;
     ctl.current?.stop();
-    setForeign(false);
+    setHalted(null);
     setPaused(false);
     ctl.current = runSet(driver, itemsRef.current, {
       volume: SET_VOLUME,
@@ -100,9 +108,11 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
         commit((s) => addError(s, m, Date.now()));
       },
       onDesync: (kind) => {
-        if (kind === "foreign") setForeign(true);
-        else setNote("Ακολουθώ το track που διάλεξες.");
+        if (kind === "jumped") setNote("Ακολουθώ το track που διάλεξες.");
+        else setHalted(kind);
       },
+      onStall: () => setHalted("stall"),
+      onPausedChange: setPaused,
       onEnd: finish,
     });
   }
@@ -173,13 +183,9 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
   async function togglePause() {
     const c = ctl.current;
     if (!c) return;
-    if (paused) {
-      setPaused(false);
-      await c.resume();
-    } else {
-      setPaused(true);
-      await c.pause();
-    }
+    // The label follows the engine (onPausedChange), which also sees a resume from another app.
+    if (paused) await c.resume();
+    else await c.pause();
   }
 
   const cur = items[index];
@@ -226,9 +232,9 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
           )}
         </div>
 
-        {foreign && (
+        {halted && (
           <p className="error">
-            Παίζει κάτι εκτός set. Τα κοψίματα σταμάτησαν.{" "}
+            {HALT_TEXT[halted]}{" "}
             <button onClick={() => start(Math.max(0, indexRef.current))}>Συνέχισε το set</button>
           </p>
         )}
