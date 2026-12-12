@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { saveSet } from "../data/sets";
+import { saveSet, setPlaylistUrl } from "../data/sets";
 import type { SetPlan } from "../mix/plan";
 import type { ExcludeReason } from "../mix/select";
 import { addItems, createPlaylist } from "../spotify/api";
@@ -14,7 +14,7 @@ const REASONS: Record<ExcludeReason, string> = {
   duplicate: "διπλό",
 };
 
-export function Result({ plan, onBack }: { plan: SetPlan; onBack(): void }) {
+export function Result({ plan, onBack, onPlay }: { plan: SetPlan; onBack(): void; onPlay(setId: string): void }) {
   const { spec, items, coverage, shortfallMin, selection } = plan;
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,6 +22,7 @@ export function Result({ plan, onBack }: { plan: SetPlan; onBack(): void }) {
   const [added, setAdded] = useState(0); // items already in the playlist; a retry resumes after them
   const [done, setDone] = useState(false);
   const [notSaved, setNotSaved] = useState(false);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const coverageText = `Κάλυψη δεδομένων: ${coverage.enoughPct}% (με ενέργεια/διάθεση: ${coverage.usablePct}%)`;
 
@@ -44,13 +45,28 @@ export function Result({ plan, onBack }: { plan: SetPlan; onBack(): void }) {
       }
       const base = added;
       await addItems(pl.id, items.map((i) => i.profile.track.uri).slice(base), (n) => setAdded(base + n));
-      setNotSaved(saveSet(plan, pl.url) === null);
+      if (savedId) setNotSaved(!setPlaylistUrl(savedId, pl.url));
+      else {
+        const id = saveSet(plan, pl.url);
+        setSavedId(id);
+        setNotSaved(id === null);
+      }
       setDone(true);
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
       setCreating(false);
     }
+  }
+
+  function play() {
+    const id = savedId ?? saveSet(plan, created?.url);
+    if (id === null) {
+      setNotSaved(true);
+      return;
+    }
+    setSavedId(id);
+    onPlay(id);
   }
 
   return (
@@ -135,6 +151,9 @@ export function Result({ plan, onBack }: { plan: SetPlan; onBack(): void }) {
             Δημιουργία playlist στο Spotify
           </button>
         )}
+        <button className="ghost" disabled={items.length === 0} onClick={play}>
+          Παίξε το set
+        </button>
         {created && (
           <a href={created.url} target="_blank" rel="noreferrer">
             Άνοιγμα στο Spotify

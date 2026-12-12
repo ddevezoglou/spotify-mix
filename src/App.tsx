@@ -5,12 +5,21 @@ import { INITIAL_FORM, NewSet, type NewSetForm } from "./components/NewSet";
 import { Result } from "./components/Result";
 import type { SetPlan } from "./mix/plan";
 import { Setup } from "./components/Setup";
+import { Player } from "./components/Player";
+
+type View =
+  | { kind: "new" }
+  | { kind: "result" }
+  | { kind: "sets" }
+  | { kind: "player"; setId: string; sessionId?: string }
+  | { kind: "review"; sessionId: string };
 
 export function App() {
   const [me, setMe] = useState<{ id: string; display_name: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<SetPlan | null>(null);
+  const [view, setView] = useState<View>({ kind: "new" });
   const [form, setForm] = useState<NewSetForm>(INITIAL_FORM);
 
   useEffect(() => {
@@ -71,10 +80,53 @@ export function App() {
 
       {me && (
         <>
-          {plan ? (
-            <Result plan={plan} onBack={() => setPlan(null)} />
-          ) : (
-            <NewSet myId={me.id} form={form} onForm={(patch) => setForm((f) => ({ ...f, ...patch }))} onPlan={setPlan} />
+          {(view.kind === "new" || view.kind === "result" || view.kind === "sets") && (
+            <nav className="tabs">
+              <button className={view.kind !== "sets" ? "on" : ""} onClick={() => setView({ kind: plan ? "result" : "new" })}>
+                Νέο set
+              </button>
+              <button className={view.kind === "sets" ? "on" : ""} onClick={() => setView({ kind: "sets" })}>
+                Sets
+              </button>
+            </nav>
+          )}
+          {view.kind === "new" && (
+            <NewSet
+              myId={me.id}
+              form={form}
+              onForm={(patch) => setForm((f) => ({ ...f, ...patch }))}
+              onPlan={(p) => {
+                setPlan(p);
+                setView({ kind: "result" });
+              }}
+            />
+          )}
+          {view.kind === "result" && plan && (
+            <Result
+              plan={plan}
+              onBack={() => {
+                setPlan(null);
+                setView({ kind: "new" });
+              }}
+              onPlay={(setId) => setView({ kind: "player", setId })}
+            />
+          )}
+          {view.kind === "sets" && <p className="muted">Η λίστα των sets έρχεται σύντομα.</p>}
+          {view.kind === "player" && (
+            <Player
+              key={`${view.setId}:${view.sessionId ?? ""}`}
+              setId={view.setId}
+              sessionId={view.sessionId}
+              onEnd={(sessionId) => setView({ kind: "review", sessionId })}
+            />
+          )}
+          {view.kind === "review" && (
+            <div className="card">
+              <p>Η αξιολόγηση έρχεται σύντομα.</p>
+              <button className="ghost" onClick={() => setView({ kind: "new" })}>
+                Νέο set
+              </button>
+            </div>
           )}
         </>
       )}

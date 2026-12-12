@@ -42,3 +42,7 @@ tr.missing td { color: var(--danger); }
 .stats div { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; }
 .stats b { font-size: 24px; }
 .stats span { color: var(--muted); font-size: 13px; }
+.player h3 { font-size: 14px; margin: 16px 0 4px; color: var(--muted); }
+.player .now { font-size: 18px; margin: 8px 0 4px; }
+button.vote { min-width: 64px; min-height: 64px; font-size: 28px; background: transparent; color: var(--text); border: 2px solid var(--line); padding: 8px 16px; }
+button.vote.on { border-color: var(--accent); background: rgba(30, 215, 96, 0.15); }
