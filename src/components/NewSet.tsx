@@ -59,7 +59,9 @@ export function NewSet({ myId, form, onForm, onPlan }: Props) {
       const { profiles, failed } = await buildProfiles(tracks, {
         onProgress: (stage, done, total) => setProgress(`${STAGES[stage] ?? stage} ${done}/${total}`),
       });
-      onPlan(planSet(profiles, spec, HOUSE_TECHNO, failed.features + failed.tags));
+      // Tags only feed the «πιθανώς άλλο είδος» notes, so a Last.fm outage must not void the coverage verdict.
+      if (failed.tags > 0) console.warn(`Last.fm tags failed for ${failed.tags} tracks`);
+      onPlan(planSet(profiles, spec, HOUSE_TECHNO, failed.features));
     } catch (e) {
       if (source === "saved" && e instanceof SpotifyError && e.status === 403) {
         setError("Το Spotify δεν επιτρέπει ανάγνωση των Saved για αυτό το app.");
