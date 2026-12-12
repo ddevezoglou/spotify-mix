@@ -29,6 +29,10 @@ export function App() {
   const [form, setForm] = useState<NewSetForm>(INITIAL_FORM);
 
   useEffect(() => {
+    if (me && view.kind !== "player") setResumable(findResumable());
+  }, [me, view.kind]);
+
+  useEffect(() => {
     (async () => {
       try {
         await handleRedirect();

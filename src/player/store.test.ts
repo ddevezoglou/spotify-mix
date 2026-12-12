@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   adjustCorrection,
+  endOtherActive,
   findResumable,
   listSessions,
   loadCorrections,
@@ -53,6 +54,15 @@ describe("corrections", () => {
 });
 
 describe("sessions", () => {
+  it("endOtherActive leaves one active session", () => {
+    saveSession(session("a", { status: "active", startedAt: 1 }));
+    saveSession(session("b", { status: "active", startedAt: 2 }));
+    saveSession(session("c", { status: "active", startedAt: 3 }));
+    endOtherActive("c", 99);
+    expect(listSessions().filter((s) => s.status === "active").map((s) => s.id)).toEqual(["c"]);
+    expect(loadSession("a")?.endedAt).toBe(99);
+  });
+
   it("round-trips a session", () => {
     const s = session("a", { startedAt: 5 });
     expect(saveSession(s)).toBe(true);

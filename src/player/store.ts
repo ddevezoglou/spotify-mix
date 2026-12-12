@@ -109,3 +109,10 @@ export function saveSession(s: Session): boolean {
 export const findResumable = (): Session | null => listSessions().find((s) => s.status === "active") ?? null;
 
 export const unexportedCount = (): number => readSessions().filter((s) => s.exportedAt === null).length;
+
+/** Ends every active session except `exceptId`, so only one session is resumable at a time. */
+export function endOtherActive(exceptId: string, now: number): void {
+  for (const s of readSessions()) {
+    if (s.status === "active" && s.id !== exceptId) saveSession({ ...s, status: "ended", endedAt: now });
+  }
+}

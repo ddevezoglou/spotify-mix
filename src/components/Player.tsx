@@ -16,7 +16,7 @@ import {
   setPosition,
   voteLast,
 } from "../player/feedback";
-import { adjustCorrection, loadCorrections, loadSession, saveSession, type Session } from "../player/store";
+import { adjustCorrection, endOtherActive, loadCorrections, loadSession, saveSession, type Session } from "../player/store";
 import { getBrowserDriver } from "../spotify/sdkDriver";
 import { downloadJson } from "./download";
 import { mmss } from "./format";
@@ -121,6 +121,7 @@ export function Player({ setId, sessionId, onEnd, onExit }: Props) {
       const driver = await getBrowserDriver();
       if (cancelled) return;
       session ??= newSession(loaded, crypto.randomUUID(), Date.now());
+      endOtherActive(session.id, Date.now());
       sess.current = session;
       if (!saveSession(session)) setNotSaved(true);
       setRef.current = loaded;
