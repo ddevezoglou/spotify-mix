@@ -11,7 +11,8 @@ The user writes in Greek. Answer in Greek: simple, short and complete.
 - **Setup and commands:** `README.md`
 
 ## Product rules (do not break)
-- Priority order: **track selection** first (it must match mood + genre + sound, all three), then **order**, then **cuts**. A cut means playing only the useful part of a track.
+- Priority order: **track selection** first (it must match the mood: energy + dark/bright, plus the vocals choice), then **order**, then **cuts**.
+- **The source playlist is the genre** (user decision, 2026-12-12). No genre field or genre gate. A track tagged as another broad genre than the playlist's main one only gets a note («πιθανώς rock»), it is never excluded. Tempo works for any genre (60–200 BPM, fitted to the playlist's tempo centre). A cut means playing only the useful part of a track.
 - **Never two tracks at once.** No overlap or blends: Spotify policy forbids it and the user does not want it.
 - **Never modify the user's playlists or library.** The output is always a **new** private playlist.
 - Never pad a set with tracks that do not match. If there are not enough, report the shortfall.
