@@ -90,6 +90,12 @@ export class FakeDriver implements PlaybackDriver {
   readonly plays: { uri: string; positionMs: number }[] = [];
   readonly log: DriverEvent[] = [];
   volume = 1;
+  /** Latency of the next `play` calls (tests may change it mid-run). */
+  latencyMs: number;
+  /** The next n `setVolume` calls reject. */
+  failVolumes = 0;
+  /** `pause` rejects while true. */
+  failPause = false;
   private cur: Current | null = null;
   private fails: Record<string, number>;
 
@@ -98,6 +104,7 @@ export class FakeDriver implements PlaybackDriver {
     private opts: FakeDriverOptions,
   ) {
     this.fails = { ...(opts.failPlays ?? {}) };
+    this.latencyMs = opts.latencyMs;
   }
 
   /** What the device is doing right now (synchronous, for tests). */
@@ -118,7 +125,7 @@ export class FakeDriver implements PlaybackDriver {
     this.log.push({ t: this.clock.now(), kind: "play", uri, positionMs });
     const fail = (this.fails[uri] ?? 0) > 0;
     if (fail) this.fails[uri]--;
-    await this.clock.sleep(this.opts.latencyMs);
+    await this.clock.sleep(this.latencyMs);
     if (fail) throw new Error(`play failed: ${uri}`);
     this.switchTo(uri, positionMs, false);
   }
@@ -129,6 +136,10 @@ export class FakeDriver implements PlaybackDriver {
   }
 
   async setVolume(v: number): Promise<void> {
+    if (this.failVolumes > 0) {
+      this.failVolumes--;
+      throw new Error("setVolume failed");
+    }
     this.volume = v;
     const s = this.snapshot();
     this.log.push({ t: this.clock.now(), kind: "volume", v, uri: s?.uri ?? null, positionMs: s?.positionMs ?? 0 });
@@ -139,6 +150,7 @@ export class FakeDriver implements PlaybackDriver {
   }
 
   async pause(): Promise<void> {
+    if (this.failPause) throw new Error("pause failed");
     const s = this.snapshot();
     if (s && this.cur) this.cur = { ...this.cur, basePos: s.positionMs, baseT: this.clock.now(), paused: true };
     this.log.push({ t: this.clock.now(), kind: "pause" });

@@ -200,4 +200,86 @@ describe("runSet", () => {
     expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
     expect(ev.ended).toBe(false);
   });
+
+  it("ramps smoothly when the device is faster than the estimate", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B, C], { latencyMs: 600 });
+    await clock.run(() => driver.log.some((e) => e.kind === "audible" && e.uri === B.uri));
+    driver.latencyMs = 200; // the estimate (600) is now too high: C lands ~400 ms before B's end
+    await clock.run();
+    expect(ctl.latencyMs).toBe(600);
+    const step = (0.8 * 20) / FADE_OUT_MS; // one 20 ms ramp step
+    const vols = driver.log.filter((e) => e.kind === "volume").map((e) => (e as { v: number }).v);
+    for (let k = 1; k < vols.length; k++) expect(vols[k - 1] - vols[k]).toBeLessThanOrEqual(step + 1e-9);
+    // C starts while B is still on its ramp, at no more than the ramp level at that moment.
+    const land = driver.log.findIndex((e) => e.kind === "audible" && e.uri === C.uri);
+    const lastB = driver.log.slice(0, land).filter((e) => e.kind === "volume" && e.uri === B.uri).at(-1) as {
+      t: number;
+      v: number;
+      positionMs: number;
+    };
+    const posB = lastB.positionMs + (driver.log[land].t - lastB.t);
+    expect(lastB.v).toBeGreaterThan(0.01);
+    expect(lastB.v).toBeLessThanOrEqual((0.8 * (50000 - posB)) / FADE_OUT_MS);
+    expect(ev.transitions[1].gapMs!).toBeLessThanOrEqual(0);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("skip while the next track loads completes the transition as a skip", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B], { latencyMs: 600 });
+    await clock.run(() => driver.plays.length === 2);
+    ctl.skip();
+    await clock.run();
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+    expect(ev.transitions).toHaveLength(1);
+    expect(ev.transitions[0]).toMatchObject({ index: 1, fromId: "A", toId: "B", skipped: true });
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("pause while the next track loads pauses it once it starts", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B], { latencyMs: 600 });
+    await clock.run(() => driver.plays.length === 2);
+    await ctl.pause();
+    await clock.advanceTo(clock.now() + 3000);
+    expect(driver.snapshot()).toMatchObject({ uri: B.uri, paused: true });
+    const land = driver.log.findIndex((e) => e.kind === "audible" && e.uri === B.uri);
+    expect(driver.log.slice(land).some((e) => e.kind === "pause")).toBe(true);
+    await ctl.resume();
+    await clock.run();
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("stops on a foreign track while the next track loads", async () => {
+    const { clock, driver, ev } = setup([A, B, C], { latencyMs: 600 });
+    await clock.run(() => driver.plays.length === 2);
+    driver.userPlay("spotify:track:other", 0);
+    const mark = driver.log.length;
+    await clock.run();
+    expect(ev.desyncs).toEqual([["foreign", null]]);
+    expect(driver.log.slice(mark).filter((e) => e.kind === "play" || e.kind === "volume")).toEqual([]);
+    expect(ev.ended).toBe(false);
+  });
+
+  it("survives setVolume rejections", async () => {
+    const { clock, driver, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 20000));
+    driver.failVolumes = 3;
+    await clock.run();
+    expect(ev.errors).toHaveLength(1);
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("survives a pause rejection", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 20000));
+    driver.failPause = true;
+    await expect(ctl.pause()).resolves.toBeUndefined();
+    driver.failPause = false;
+    await clock.run();
+    expect(ev.errors).toHaveLength(1);
+    expect(ev.ended).toBe(true);
+  });
 });

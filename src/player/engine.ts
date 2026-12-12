@@ -1,7 +1,8 @@
-// Device-agnostic set engine (design §7.2α, §7.3): plays each item from its start cue, fades out
-// on its end cue from the *real* playback position, and starts the next track early by the
-// measured device latency, so the gap stays small. The device plays one track at a time, and
-// the volume is already 0 whenever a new track can become audible.
+// Device-agnostic set engine (design §7.2α, §7.3): plays each item from its start cue and fades
+// it out from the *real* playback position so the volume reaches 0 exactly at the end cue. The
+// next track is sent early by the measured device latency, so the gap stays small. The device
+// plays one track at a time: the next track replaces the current one (never two at once), and
+// with an accurate estimate it lands when the ramp is already at 0.
 import type { PlayItem } from "./cues";
 import type { TransitionTiming } from "./feedback";
 
@@ -11,7 +12,11 @@ export interface PlaybackState {
   paused: boolean;
 }
 
-/** One playback device. `state()` should return null rather than throw on transient errors. */
+/**
+ * One playback device.
+ * - `state()` returns null rather than throwing on transient errors (a throw is treated as null).
+ * - A rejected `setVolume`/`pause`/`resume` is reported through `onError`; the engine carries on.
+ */
 export interface PlaybackDriver {
   play(uri: string, positionMs: number): Promise<void>;
   setVolume(v: number): Promise<void>; // 0..1
@@ -71,23 +76,24 @@ interface Audible {
   at: number;
   posMs: number;
 }
-/** The track we just left, until the next one is audible. */
+/** The track we are leaving: it keeps its ramp until the next one is audible. */
 interface Outgoing {
   index: number;
   uri: string;
-  outSec: number;
-  skipped: boolean;
-  endAt: number | null; // known end time (skip/early end); otherwise extrapolated from lastT/lastPos
   endMs: number;
-  lastT: number;
+  lastT: number; // last time it was seen playing, and where
   lastPos: number;
+  outSec: number | null; // position when its volume reached 0
+  endAt: number | null; // known cut time (skip, early end); otherwise extrapolated
+  skipAt: number | null;
 }
-type Outcome =
-  | { kind: "next"; out: Outgoing }
-  | { kind: "jump"; to: number; audible: Audible }
-  | { kind: "end" }
-  | { kind: "stop" };
+type Desync = { kind: "jump"; from: number; to: number; audible: Audible } | { kind: "stop" };
+type Outcome = { kind: "next"; out: Outgoing } | { kind: "end" } | Desync;
+type Wait = { kind: "audible"; a: Audible } | { kind: "failed" } | Desync;
 
+const STOP = { kind: "stop" } as const;
+const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
@@ -102,13 +108,37 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
   let paused = false;
   let skipRequested = false;
   let vol = -1; // last volume the device accepted (unknown at first)
+  let volFailing = false;
   let prefired: PlayHandle | null = null;
 
   const latencyMs = () => (latencies.length ? median(latencies) : INITIAL_LATENCY_MS);
+  // Each value is held for one fast tick, so it is the ramp's level at the *end* of that tick:
+  // the held volume never exceeds the linear ramp, which reaches 0 exactly at the end cue.
+  const fadeOutLevel = (remainingMs: number) => opts.volume * clamp01((remainingMs - TICK_FAST) / opts.fadeOutMs);
+  const skipLevel = (skipAt: number | null, t: number) =>
+    skipAt === null ? opts.volume : opts.volume * clamp01(1 - (t - skipAt) / SKIP_FADE_MS);
+  const readState = () => driver.state().catch(() => null);
 
+  async function attempt(f: () => Promise<void>): Promise<boolean> {
+    try {
+      await f();
+      return true;
+    } catch (e) {
+      opts.onError?.(message(e));
+      return false;
+    }
+  }
+
+  /** Sets the volume; a failure is reported once per streak and retried on the next tick. */
   async function setVol(v: number) {
-    await driver.setVolume(v);
-    vol = v;
+    if (v === vol) return;
+    try {
+      await driver.setVolume(v);
+      [vol, volFailing] = [v, false];
+    } catch (e) {
+      if (!volFailing) opts.onError?.(message(e));
+      volFailing = true;
+    }
   }
 
   /** Sends play for item i (one retry after RETRY_MS) without waiting for it. */
@@ -125,7 +155,7 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
           h.ok = true;
           return;
         } catch {
-          // retried once, then reported by waitAudible
+          // retried once, then reported by the caller
         }
       }
       h.ok = false;
@@ -133,94 +163,130 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     return h;
   }
 
-  /** Polls until item i is playing with an advancing position. Also tracks the outgoing track. */
-  async function waitAudible(i: number, h: PlayHandle, prev: Outgoing | null): Promise<Audible | "failed" | null> {
+  /** The outgoing track is still playing: continue its ramp (end cue or skip), never upwards. */
+  async function fadeOutgoing(p: Outgoing, posMs: number, t: number) {
+    [p.lastT, p.lastPos] = [t, posMs];
+    if (skipRequested && p.skipAt === null && vol > 0) [p.skipAt, skipRequested] = [t, false];
+    const level = Math.min(fadeOutLevel(p.endMs - posMs), skipLevel(p.skipAt, t));
+    if (level < vol) await setVol(level);
+    if (level === 0 && p.outSec === null) {
+      p.outSec = posMs / 1000;
+      if (p.skipAt !== null) p.endAt = t;
+    }
+  }
+
+  /**
+   * Load window: polls until item i plays with an advancing position, meanwhile ramping the
+   * outgoing track. A track that was already playing when we asked is not a desync.
+   */
+  async function waitAudible(i: number, h: PlayHandle, prev: Outgoing | null): Promise<Wait> {
+    const uri = items[i].uri;
     let cand: Audible | null = null;
+    let old: string | undefined;
     for (;;) {
-      if (stopped) return null;
-      if (h.ok === false || clock.now() - h.calledAt > START_TIMEOUT_MS) return "failed";
-      const s = await driver.state();
-      if (stopped) return null;
+      if (stopped) return STOP;
+      if (h.ok === false || clock.now() - h.calledAt > START_TIMEOUT_MS) return { kind: "failed" };
+      const s = await readState();
+      if (stopped) return STOP;
       const t = clock.now();
-      if (s && prev && s.uri === prev.uri && !s.paused) [prev.lastT, prev.lastPos] = [t, s.positionMs];
-      if (s && s.uri === items[i].uri && !s.paused) {
-        if (cand && s.positionMs > cand.posMs) return cand;
-        cand = { at: t, posMs: s.positionMs };
-      } else cand = null;
+      if (s?.uri) {
+        old ??= s.uri;
+        if (s.uri === uri) {
+          const here = s.paused ? null : { at: t, posMs: s.positionMs };
+          if (here && paused) {
+            await attempt(() => driver.pause()); // paused during the load: pause it once it starts
+            return { kind: "audible", a: here };
+          }
+          if (here && cand && here.posMs > cand.posMs) return { kind: "audible", a: cand };
+          cand = here;
+        } else {
+          cand = null;
+          if (prev?.uri === s.uri) {
+            if (!s.paused) await fadeOutgoing(prev, s.positionMs, t);
+          } else if (s.uri !== old) return desync(s.uri, s.positionMs, t, prev?.index ?? i);
+        }
+      }
       await clock.sleep(TICK_FAST);
     }
   }
 
-  /** Plays item i (already audible) until its cut. Volume = min(fade-in, fade-out, skip fade). */
+  /** Plays item i (already audible) until its cut or prefire. Volume = min(fade-in, fade-out, skip). */
   async function runItem(i: number, a: Audible): Promise<Outcome> {
     const it = items[i];
     const last = i === items.length - 1;
-    const v0 = Math.min(Math.max(vol, 0), opts.volume);
+    const v0 = Math.min(Math.max(vol, 0), opts.volume); // fade in from wherever the volume is
+    let fadeFrom = a.at;
+    let pausedAt: number | null = null;
     let lastPos = a.posMs;
     let skipAt: number | null = null;
     for (;;) {
-      if (stopped) return { kind: "stop" };
+      if (stopped) return STOP;
       if (paused) {
+        pausedAt ??= clock.now();
         await clock.sleep(TICK_SLOW);
         continue;
       }
-      const s = await driver.state();
-      if (stopped) return { kind: "stop" };
+      if (pausedAt !== null) [fadeFrom, pausedAt] = [fadeFrom + clock.now() - pausedAt, null];
+      const s = await readState();
+      if (stopped) return STOP;
       const t = clock.now();
-      if (s?.uri && s.uri !== it.uri) return desync(s.uri, s.positionMs, t);
-      if (s?.uri) {
-        const ended = (s.paused && s.positionMs === 0) || s.positionMs >= it.durationSec * 1000 - ENDED_MARGIN_MS;
-        if (!ended) lastPos = s.positionMs;
-        opts.onProgress?.(i, lastPos / 1000);
-        if (skipRequested && skipAt === null) [skipAt, skipRequested] = [t, false];
+      if (!s?.uri) {
+        await clock.sleep(TICK_SLOW);
+        continue;
+      }
+      if (s.uri !== it.uri) return desync(s.uri, s.positionMs, t, i);
+      const ended = (s.paused && s.positionMs === 0) || s.positionMs >= it.durationSec * 1000 - ENDED_MARGIN_MS;
+      if (!ended) lastPos = s.positionMs;
+      opts.onProgress?.(i, lastPos / 1000);
+      if (skipRequested && skipAt === null) [skipAt, skipRequested] = [t, false];
 
-        const remaining = ends[i] * 1000 - lastPos;
-        const fadeIn = v0 + (opts.volume - v0) * Math.min(1, (t - a.at) / opts.fadeInMs);
-        const fadeOut = opts.volume * Math.min(1, Math.max(0, remaining) / opts.fadeOutMs);
-        const skipFade = skipAt === null ? opts.volume : opts.volume * Math.max(0, 1 - (t - skipAt) / SKIP_FADE_MS);
-        const prefire = !last && skipAt === null && remaining <= latencyMs();
-        // Prefire: the next track may become audible any moment from now, so silence this one first.
-        const target = ended || prefire ? 0 : Math.min(fadeIn, fadeOut, skipFade);
-        if (target !== vol) await setVol(target);
-        if (stopped) return { kind: "stop" };
+      const remaining = ends[i] * 1000 - lastPos;
+      const fadeIn = v0 + (opts.volume - v0) * clamp01((t - fadeFrom) / opts.fadeInMs);
+      const out = fadeOutLevel(remaining);
+      const skip = skipLevel(skipAt, t);
+      await setVol(ended ? 0 : Math.min(fadeIn, out, skip));
+      if (stopped) return STOP;
 
-        if (target === 0 && (ended || prefire || skipAt !== null || remaining <= 0)) {
-          if (last) return { kind: "end" };
-          if (prefire && !ended) prefired = sendPlay(i + 1);
-          const known = ended || skipAt !== null ? t : null;
-          const out = { index: i, uri: it.uri, outSec: lastPos / 1000, skipped: skipAt !== null, endAt: known };
-          return { kind: "next", out: { ...out, endMs: ends[i] * 1000, lastT: t, lastPos } };
-        }
-        const fast = remaining < FAST_WINDOW_MS || t - a.at < opts.fadeInMs || skipAt !== null;
-        await clock.sleep(fast ? TICK_FAST : TICK_SLOW);
-      } else await clock.sleep(TICK_SLOW);
+      const leaving = (outSec: number | null, endAt: number | null): Outcome => ({
+        kind: "next",
+        out: { index: i, uri: it.uri, endMs: ends[i] * 1000, lastT: t, lastPos, outSec, endAt, skipAt },
+      });
+      if (ended || skip === 0 || (last && out === 0)) return last ? { kind: "end" } : leaving(lastPos / 1000, t);
+      if (!last && skipAt === null && remaining <= latencyMs()) {
+        // Prefire: send the next track now; the ramp continues while it loads (see waitAudible).
+        prefired = sendPlay(i + 1);
+        return leaving(out === 0 ? lastPos / 1000 : null, null);
+      }
+      const fast = remaining < FAST_WINDOW_MS || t - fadeFrom < opts.fadeInMs || skipAt !== null;
+      await clock.sleep(fast ? TICK_FAST : TICK_SLOW);
     }
   }
 
   /** The device plays something we did not start: follow a set track, stop on anything else. */
-  function desync(uri: string, posMs: number, t: number): Outcome {
+  function desync(uri: string, posMs: number, t: number, from: number): Desync {
     const j = items.findIndex((x) => x.uri === uri);
     if (j >= 0) {
       opts.onDesync?.("jumped", j);
-      return { kind: "jump", to: j, audible: { at: t, posMs } };
+      return { kind: "jump", from, to: j, audible: { at: t, posMs } };
     }
     stopped = true;
     opts.onDesync?.("foreign", null);
-    return { kind: "stop" };
+    return STOP;
   }
 
-  function transition(prev: Outgoing, i: number, a: Audible): TransitionTiming {
-    const endAt = prev.endAt ?? prev.lastT + (prev.endMs - prev.lastPos);
+  function transition(p: Outgoing, i: number, a: Audible): TransitionTiming {
+    // Replaced before its ramp reached 0 (device faster than the estimate, or a skip in progress).
+    const cutAt = p.skipAt !== null ? a.at : p.lastT + (p.endMs - p.lastPos);
     return {
       index: i,
-      fromId: items[prev.index].id,
+      fromId: items[p.index].id,
       toId: items[i].id,
-      plannedEndSec: ends[prev.index],
-      actualOutSec: prev.outSec,
+      plannedEndSec: ends[p.index],
+      actualOutSec: p.outSec ?? p.lastPos / 1000,
       plannedStartSec: items[i].segment.startSec,
       actualInSec: a.posMs / 1000,
-      gapMs: Math.round(a.at - endAt),
-      skipped: prev.skipped,
+      gapMs: Math.round(a.at - (p.endAt ?? cutAt)),
+      skipped: p.skipAt !== null,
       interrupted: false,
     };
   }
@@ -241,55 +307,60 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     };
   }
 
+  /** Starts item i (unless prefired), waits until it is audible and reports the transition. */
+  async function start(i: number, prev: Outgoing | null): Promise<Wait> {
+    let h = prefired?.index === i ? prefired : null;
+    prefired = null;
+    if (!h) {
+      await setVol(0);
+      if (stopped) return STOP;
+      h = sendPlay(i);
+    }
+    const w = await waitAudible(i, h, prev);
+    if (w.kind === "audible") {
+      latencies.push(w.a.at - h.calledAt);
+      if (latencies.length > 5) latencies.shift();
+      if (prev) opts.onTransition?.(transition(prev, i, w.a));
+    }
+    return w;
+  }
+
   async function main() {
     let i = opts.startIndex ?? 0;
     let prev: Outgoing | null = null;
-    let landed: Audible | null = null; // set after a jump: the track is already playing
+    let landed: Audible | null = null; // after a jump: the track is already playing
     while (i < items.length) {
       opts.onTrack?.(i);
-      let a = landed;
+      let r: Wait | Outcome = landed ? { kind: "audible", a: landed } : await start(i, prev);
       landed = null;
-      if (!a) {
-        let h: PlayHandle | null = prefired?.index === i ? prefired : null;
-        prefired = null;
-        if (!h) {
-          await setVol(0);
-          if (stopped) return;
-          h = sendPlay(i);
-        }
-        const w = await waitAudible(i, h, prev);
-        if (w === null) return;
-        if (w === "failed") {
-          opts.onError?.(`Δεν ξεκίνησε το «${items[i].name}». Πάμε στο επόμενο.`);
-          i++;
-          continue;
-        }
-        a = w;
-        latencies.push(a.at - h.calledAt);
-        if (latencies.length > 5) latencies.shift();
-        if (prev) opts.onTransition?.(transition(prev, i, a));
+      if (r.kind === "audible") {
+        prev = null;
+        r = await runItem(i, r.a);
       }
-      prev = null;
-      const r = await runItem(i, a);
       if (r.kind === "stop") return;
       if (r.kind === "end") break;
+      if (r.kind === "failed") {
+        opts.onError?.(`Δεν ξεκίνησε το «${items[i].name}». Πάμε στο επόμενο.`);
+        i++;
+        continue;
+      }
       if (r.kind === "jump") {
-        opts.onTransition?.(jumpTransition(i, r.to, r.audible));
-        [i, landed] = [r.to, r.audible];
+        opts.onTransition?.(jumpTransition(r.from, r.to, r.audible));
+        [i, landed, prev] = [r.to, r.audible, null];
         continue;
       }
       [prev, i] = [r.out, i + 1];
     }
     if (stopped) return;
-    await driver.pause();
-    await driver.setVolume(opts.volume);
+    await attempt(() => driver.pause());
+    await attempt(() => driver.setVolume(opts.volume));
     opts.onEnd?.();
   }
 
   main().catch((e: unknown) => {
     if (stopped) return;
     stopped = true;
-    opts.onError?.(e instanceof Error ? e.message : String(e));
+    opts.onError?.(message(e));
   });
 
   return {
@@ -304,12 +375,11 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     async pause() {
       if (stopped || paused) return;
       paused = true;
-      await driver.pause();
+      if (!(await attempt(() => driver.pause()))) paused = false;
     },
     async resume() {
       if (stopped || !paused) return;
-      await driver.resume();
-      paused = false;
+      if (await attempt(() => driver.resume())) paused = false;
     },
     skip() {
       skipRequested = true;
