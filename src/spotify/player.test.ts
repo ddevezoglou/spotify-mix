@@ -36,6 +36,11 @@ beforeEach(() => {
     return n;
   });
   (globalThis as unknown as { Spotify: unknown }).Spotify = { Player: FakeSdkPlayer };
+  // happy-dom has no EME: pretend the browser supports Widevine, as Chrome does.
+  Object.defineProperty(navigator, "requestMediaKeySystemAccess", {
+    configurable: true,
+    value: vi.fn().mockResolvedValue({ keySystem: "com.widevine.alpha" }),
+  });
 });
 
 afterEach(() => {
@@ -44,6 +49,13 @@ afterEach(() => {
 });
 
 describe("createPlayer", () => {
+  it("rejects with the DRM message before loading the SDK when Widevine is missing", async () => {
+    (navigator.requestMediaKeySystemAccess as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("NotSupportedError"));
+    const { createPlayer } = await import("./player");
+    await expect(createPlayer()).rejects.toThrow(/Widevine/);
+    expect(scripts).toHaveLength(0);
+  });
+
   it("rejects when the SDK script fails to load, and a later attempt loads it again", async () => {
     const { createPlayer } = await import("./player");
     const p = createPlayer();
@@ -98,5 +110,23 @@ describe("createPlayer", () => {
     FakeSdkPlayer.last!.opts.getOAuthToken(cb);
     await flush();
     expect(cb).toHaveBeenCalledWith("");
+  });
+});
+
+describe("checkPlaybackSupport", () => {
+  it("passes when the browser has Widevine", async () => {
+    const { checkPlaybackSupport } = await import("./player");
+    const nav = { requestMediaKeySystemAccess: vi.fn().mockResolvedValue({ keySystem: "com.widevine.alpha" }) };
+    await expect(checkPlaybackSupport(nav)).resolves.toBeUndefined();
+    expect(nav.requestMediaKeySystemAccess).toHaveBeenCalledWith("com.widevine.alpha", expect.any(Array));
+  });
+  it("explains what to do when Widevine is missing", async () => {
+    const { checkPlaybackSupport } = await import("./player");
+    const nav = { requestMediaKeySystemAccess: vi.fn().mockRejectedValue(new Error("NotSupportedError")) };
+    await expect(checkPlaybackSupport(nav)).rejects.toThrow(/Chrome/);
+  });
+  it("explains what to do when the browser has no DRM API at all", async () => {
+    const { checkPlaybackSupport } = await import("./player");
+    await expect(checkPlaybackSupport({})).rejects.toThrow(/Chrome/);
   });
 });

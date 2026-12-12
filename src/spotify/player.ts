@@ -11,6 +11,25 @@ export function withTimeout<T>(p: Promise<T>, ms: number, message: string): Prom
   return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
+const NO_DRM =
+  "Αυτός ο browser δεν μπορεί να παίξει μουσική από το Spotify (δεν έχει Widevine DRM). " +
+  "Άνοιξε την εφαρμογή σε Chrome ή Edge (ή Firefox με ενεργό DRM). Ο browser μέσα στο Claude app δεν το υποστηρίζει.";
+
+type DrmNavigator = { requestMediaKeySystemAccess?: Navigator["requestMediaKeySystemAccess"] };
+
+/** The Web Playback SDK needs Widevine. Rejects with a clear message when the browser lacks it. */
+export async function checkPlaybackSupport(nav: DrmNavigator = navigator): Promise<void> {
+  const config: MediaKeySystemConfiguration[] = [
+    { initDataTypes: ["cenc"], audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }] },
+  ];
+  try {
+    if (!nav.requestMediaKeySystemAccess) throw new Error("no EME");
+    await nav.requestMediaKeySystemAccess("com.widevine.alpha", config);
+  } catch {
+    throw new Error(NO_DRM);
+  }
+}
+
 let sdkReady: Promise<void> | null = null;
 
 function loadSdk(): Promise<void> {
@@ -39,6 +58,7 @@ export interface BrowserPlayer {
  */
 export async function createPlayer(): Promise<BrowserPlayer> {
   const made: { player?: Spotify.Player } = {};
+  await checkPlaybackSupport();
   const connect = async (): Promise<BrowserPlayer> => {
     await loadSdk();
     const player = new Spotify.Player({
