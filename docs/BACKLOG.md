@@ -22,8 +22,8 @@ This lists the items the reviews found and left for later, plus the decisions ta
 
 ## Open items (can wait)
 ### Set player (Phase 2)
-- Engine: an abandoned load that lands on a set track is followed as a jump and can stall on a paused track. Stop during a load can blip the next track at full volume until pause lands. A never-settling play keeps later starts waiting up to 8 s. Autoplay after a natural end on a Connect device could read as a foreign track. `onTrack` fires at prefire, before audible. No polling while paused. `main().catch` doesn't restore volume. `engine.ts` is ~440 lines (consider a split).
-- Driver: the play timeout doesn't abort the fetch (use an `AbortSignal`). `createPlayer` can hang on `not_ready` (wrap in a timeout). ~45 volume calls per fade, so throttle them for a future Connect driver.
+- Engine: an abandoned load that lands on a set track is followed as a jump and can stall on a paused track. Stop during a load can blip the next track at full volume until pause lands. A never-settling play keeps later starts waiting up to 8 s. Autoplay after a natural end on a Connect device could read as a foreign track. `onTrack` fires at prefire, before audible. `main().catch` doesn't restore volume. `engine.ts` is ~490 lines (consider a split).
+- Driver: the play timeout doesn't abort the fetch (use an `AbortSignal`). ~45 volume calls per fade, so throttle them for a future Connect driver.
 - UI: the Player error/note is never cleared. Start corrections show immediately though they apply next time. The Review comment saves on each keystroke. `endOtherActive` runs before the new session's save is confirmed.
 - Tests: `timingStats` edge cases (interrupted/null). Store item-shape validation on corrupt data.
 

@@ -1,17 +1,12 @@
 // Web Playback SDK behind the device-agnostic PlaybackDriver.
 import { playOnDevice } from "./api";
-import { createPlayer } from "./player";
+import { createPlayer, withTimeout } from "./player";
 import type { PlaybackDriver, PlaybackState } from "../player/engine";
 
-const PLAY_TIMEOUT_MS = 8000;
+export { withTimeout };
 
-export function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message)), ms);
-  });
-  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
-}
+// Shorter than the engine's START_TIMEOUT_MS (8 s), so the driver always settles first.
+const PLAY_TIMEOUT_MS = 6000;
 
 export function toPlaybackState(s: Spotify.PlaybackState | null, now: number): PlaybackState | null {
   if (!s) return null;
