@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { clearClientId, getAccessToken, getClientId, handleRedirect, login, logout } from "./spotify/auth";
 import { getMe } from "./spotify/api";
-import { PlayerTest } from "./components/PlayerTest";
 import { INITIAL_FORM, NewSet, type NewSetForm } from "./components/NewSet";
 import { Result } from "./components/Result";
 import type { SetPlan } from "./mix/plan";
@@ -12,7 +11,6 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<SetPlan | null>(null);
-  const [showPlayer, setShowPlayer] = useState(false);
   const [form, setForm] = useState<NewSetForm>(INITIAL_FORM);
 
   useEffect(() => {
@@ -73,17 +71,7 @@ export function App() {
 
       {me && (
         <>
-          <nav className="tabs">
-            <button className={showPlayer ? "" : "on"} onClick={() => setShowPlayer(false)}>
-              Set
-            </button>
-            <button className={showPlayer ? "on" : ""} onClick={() => setShowPlayer(true)}>
-              Δοκιμή player
-            </button>
-          </nav>
-          {showPlayer ? (
-            <PlayerTest />
-          ) : plan ? (
+          {plan ? (
             <Result plan={plan} onBack={() => setPlan(null)} />
           ) : (
             <NewSet myId={me.id} form={form} onForm={(patch) => setForm((f) => ({ ...f, ...patch }))} onPlan={setPlan} />
