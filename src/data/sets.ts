@@ -16,6 +16,7 @@ export interface SavedItem {
   bpm: number | null;
   camelot: string | null;
   energy: number | null;
+  durationSec?: number; // missing in sets saved before the player existed
   segment: Segment;
   role: Role;
 }
@@ -55,6 +56,7 @@ export function toSavedSet(plan: SetPlan, id: string, playlistUrl?: string): Sav
       bpm: features.bpm,
       camelot: features.camelot,
       energy: features.energy,
+      durationSec: track.durationSec,
       segment,
       role,
     })),
@@ -83,3 +85,17 @@ export const listSets = (): { id: string; name: string; createdAt: number }[] =>
   read().map(({ id, spec, createdAt }) => ({ id, name: spec.name, createdAt }));
 
 export const loadSet = (id: string): SavedSet | null => read().find((s) => s.id === id) ?? null;
+
+/** Stores the playlist link on an existing set. False for an unknown id or a failed write. */
+export function setPlaylistUrl(id: string, url: string): boolean {
+  const sets = read();
+  const set = sets.find((s) => s.id === id);
+  if (!set) return false;
+  set.playlistUrl = url;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(sets));
+    return true;
+  } catch {
+    return false;
+  }
+}

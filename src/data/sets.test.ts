@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrackProfile } from "./profile";
 import { DEFAULT_SPEC } from "../mix/spec";
 import type { SetPlan } from "../mix/plan";
-import { listSets, loadSet, saveSet } from "./sets";
+import { listSets, loadSet, saveSet, setPlaylistUrl } from "./sets";
 
 const profile = (id: string): TrackProfile => ({
   track: { id, uri: `spotify:track:${id}`, name: `N ${id}`, artists: "A, B", artistIds: ["a"], durationSec: 300, isrc: "X" },
@@ -57,7 +57,7 @@ describe("sets", () => {
     expect(s.items).toEqual([
       {
         id: "t1", uri: "spotify:track:t1", name: "N t1", artists: "A, B", bpm: 124, camelot: "8A", energy: 0.7,
-        segment: { startSec: 10, endSec: 130 }, role: "bridge",
+        durationSec: 300, segment: { startSec: 10, endSec: 130 }, role: "bridge",
       },
     ]);
     const raw = localStorage.getItem("sm.sets.v2")!;
@@ -81,6 +81,26 @@ describe("sets", () => {
     });
     try {
       expect(saveSet(plan("A"))).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("sets the playlist url on a stored set", () => {
+    const id = saveSet(plan("A"))!;
+    expect(loadSet(id)?.playlistUrl).toBeUndefined();
+    expect(setPlaylistUrl(id, "https://open.spotify.com/playlist/y")).toBe(true);
+    expect(loadSet(id)?.playlistUrl).toBe("https://open.spotify.com/playlist/y");
+  });
+
+  it("setPlaylistUrl returns false for an unknown id or a failed write", () => {
+    expect(setPlaylistUrl("missing", "u")).toBe(false);
+    const id = saveSet(plan("A"))!;
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("quota");
+    });
+    try {
+      expect(setPlaylistUrl(id, "u")).toBe(false);
     } finally {
       spy.mockRestore();
     }
