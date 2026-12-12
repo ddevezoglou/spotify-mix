@@ -3,7 +3,7 @@ import type { TrackProfile } from "../data/profile";
 import { bpmCost, camelotDistance, energyTarget, orderTracks, pathCost, transitionCost } from "./order";
 import { DEFAULT_SPEC, type SetSpec } from "./spec";
 
-const spec: SetSpec = { ...DEFAULT_SPEC, energy: 0.6 };
+const spec: SetSpec = { ...DEFAULT_SPEC, energy: 0.6, wave: 0.1 };
 
 function mk(id: string, bpm: number | null, camelot: string | null = "8A", energy: number | null = 0.6): TrackProfile {
   return {
@@ -50,6 +50,7 @@ describe("energyTarget / transitionCost", () => {
   it("follows the sine wave", () => {
     expect(energyTarget(0, spec)).toBeCloseTo(0.6, 5);
     expect(energyTarget(2, spec)).toBeCloseTo(0.7, 5);
+    expect(energyTarget(2, { ...spec, wave: 0 })).toBeCloseTo(0.6, 5);
   });
   it("treats null BPM as cost 1 for the BPM part", () => {
     expect(transitionCost(mk("a", null), mk("b", 124))).toBe(1);

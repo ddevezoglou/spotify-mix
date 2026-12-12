@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { saveSet, setPlaylistUrl } from "../data/sets";
+import { TEMPO_LIMITS } from "../mix/music";
 import type { SetPlan } from "../mix/plan";
 import type { ExcludeReason } from "../mix/select";
 import { addItems, createPlaylist } from "../spotify/api";
@@ -37,7 +38,7 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
   const { savedId, created, added, done } = meta;
   const [notSaved, setNotSaved] = useState(false);
 
-  const coverageText = `Κάλυψη δεδομένων: ${coverage.enoughPct}% (με ενέργεια/διάθεση: ${coverage.usablePct}%)`;
+  const coverageText = `Κάλυψη δεδομένων (BPM + ενέργεια/vibe): ${coverage.enoughPct}%`;
 
   const grouped = new Map<ExcludeReason, string[]>();
   for (const { profile, reason } of selection.excluded) {
@@ -52,7 +53,8 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
     try {
       let pl = created;
       if (!pl) {
-        const description = `Spotify Mix · ${spec.bpm[0]}–${spec.bpm[1]} BPM · ${spec.durationMin}′`;
+        const anyBpm = spec.bpm[0] === TEMPO_LIMITS[0] && spec.bpm[1] === TEMPO_LIMITS[1];
+        const description = `Spotify Mix · ${anyBpm ? "" : `${spec.bpm[0]}–${spec.bpm[1]} BPM · `}${spec.durationMin}′`;
         pl = await createPlaylist(spec.name, description);
         onMeta({ created: pl }); // keep the link even if adding items fails; a retry reuses this playlist
       }

@@ -4,7 +4,7 @@ import type { Features } from "../data/features";
 import { scoreTrack, selectTracks } from "./select";
 import { DEFAULT_SPEC, type SetSpec } from "./spec";
 
-const spec: SetSpec = { ...DEFAULT_SPEC, bpm: [120, 126], energy: 0.6, valence: 0.5, vocals: "any" };
+const spec: SetSpec = { ...DEFAULT_SPEC, bpm: [120, 126], energy: 0.6, wave: 0.1, valence: 0.5, vocals: "any" };
 
 interface Opts {
   id?: string; isrc?: string | null; hasEnoughData?: boolean; bpm?: number | null; tags?: string[];
@@ -101,8 +101,10 @@ describe("selectTracks", () => {
 });
 
 describe("scoreTrack", () => {
-  it("energy inside the fixed wave band (±0.1) scores full mood", () => {
-    expect(scoreTrack(mk({ energy: 0.68, valence: 0.5 }), { ...spec, energy: 0.6 }).mood).toBe(1);
+  it("energy inside the wave band scores full mood; a wider wave accepts more", () => {
+    expect(scoreTrack(mk({ energy: 0.68, valence: 0.5 }), { ...spec, energy: 0.6, wave: 0.1 }).mood).toBe(1);
+    expect(scoreTrack(mk({ energy: 0.68, valence: 0.5 }), { ...spec, energy: 0.6, wave: 0 }).mood).toBeLessThan(1);
+    expect(scoreTrack(mk({ energy: 0.85, valence: 0.5 }), { ...spec, energy: 0.6, wave: 0.3 }).mood).toBe(1);
   });
   it("missing features: both missing fails mood, one missing counts 0.3", () => {
     expect(scoreTrack(mk({ energy: null, valence: null }), spec).mood).toBeCloseTo(0.4);

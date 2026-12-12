@@ -39,6 +39,18 @@ const plan = (name: string): SetPlan =>
 describe("sets", () => {
   beforeEach(() => localStorage.clear());
 
+  it("loads a set saved before genres were removed", () => {
+    const legacy = {
+      id: "old", createdAt: 1, totalSec: 120, shortfallMin: 0, coverage: COVERAGE,
+      spec: { ...DEFAULT_SPEC, name: "Παλιό", genres: ["deep house"], wave: 0.2, soundTags: ["dark"] },
+      excludedCounts: { "no-data": 1, bpm: 0, mood: 0, genre: 3, sound: 2, duplicate: 0 },
+      items: [{ id: "t1", uri: "spotify:track:t1", name: "N", artists: "A", bpm: 124, camelot: "8A", energy: 0.7, segment: { startSec: 0, endSec: 120 }, role: "main" }],
+    };
+    localStorage.setItem("sm.sets.v2", JSON.stringify([legacy]));
+    expect(listSets()).toEqual([{ id: "old", name: "Παλιό", createdAt: 1 }]);
+    expect(loadSet("old")?.items[0].segment).toEqual({ startSec: 0, endSec: 120 });
+  });
+
   it("saves a compact set and lists and loads it", () => {
     const id = saveSet(plan("A"), "https://open.spotify.com/playlist/x")!;
     const list = listSets();

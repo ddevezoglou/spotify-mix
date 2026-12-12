@@ -27,6 +27,18 @@ describe("fitTempo", () => {
     expect(fitTempo(174, 174)).toBe(174);
     expect(fitTempo(75, 80)).toBe(75);
   });
+  it("keeps a genuine off-centre tempo instead of jumping an octave", () => {
+    expect(fitTempo(90, 130)).toBe(90);
+    expect(fitTempo(100, 128)).toBe(100);
+  });
+  it("respects the 60–200 limits", () => {
+    expect(fitTempo(200, 100)).toBe(100);
+    expect(fitTempo(20, 120)).toBeNull();
+    expect(fitTempo(500, 120)).toBeNull();
+  });
+  it("uses a single reading as the centre", () => {
+    expect(tempoCenter([62])).toBe(124);
+  });
   it("folds into 70–180 when there is no centre", () => {
     expect(fitTempo(60, null)).toBe(120);
     expect(fitTempo(196, null)).toBe(98);

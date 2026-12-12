@@ -24,6 +24,8 @@ describe("validateSpec", () => {
     expect(bad({ energy: 1.1 }).length).toBeGreaterThan(0);
     expect(bad({ valence: -0.1 }).length).toBeGreaterThan(0);
   });
+  it("rejects wave outside 0..0.3", () => expect(bad({ wave: 0.4 }).length).toBeGreaterThan(0));
+  it("defaults the waves to 0.1", () => expect(DEFAULT_SPEC.wave).toBe(0.1));
   it("rejects duration outside 30..720", () => {
     expect(bad({ durationMin: 10 }).length).toBeGreaterThan(0);
     expect(bad({ durationMin: 800 }).length).toBeGreaterThan(0);

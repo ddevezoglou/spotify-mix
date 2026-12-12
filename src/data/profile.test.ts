@@ -99,6 +99,11 @@ describe("buildProfiles", () => {
     expect((await buildProfiles([track("t1")], opts)).profiles[0].hasEnoughData).toBe(true);
   });
 
+  it("recomputes BPM from the raw reading, ignoring a BPM cached by an older version", async () => {
+    setup(feat({ rawBpm: 100, bpm: 125 }), []);
+    expect((await buildProfiles([track("t1")], opts)).profiles[0].features.bpm).toBe(100);
+  });
+
   it("fits each BPM to the playlist's tempo centre (half/double time)", async () => {
     getFeatures.mockResolvedValue(
       new Map([

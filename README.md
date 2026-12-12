@@ -110,7 +110,7 @@ src/
   mix/outliers.ts      Σημείωση «πιθανώς άλλο είδος» από τα tags
   mix/spec.ts          Ρυθμίσεις του set και έλεγχός τους
   mix/music.ts         Διόρθωση BPM, Camelot, επιλογή τμήματος
-  mix/select.ts        Επιλογή tracks (τρία φίλτρα)
+  mix/select.ts        Επιλογή tracks (διάθεση + φωνητικά)
   mix/order.ts         Σειρά με σταθερή ενέργεια (2-opt)
   mix/plan.ts          Σχεδιασμός set: διάρκεια, μεταβάσεις, κάλυψη
   spotify/sdkDriver.ts Συσκευή αναπαραγωγής (Web Playback SDK)

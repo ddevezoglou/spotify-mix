@@ -4,6 +4,7 @@
 /** BPM values the app accepts (form limits and fitted tempos). */
 export const TEMPO_LIMITS: [number, number] = [60, 200];
 const FOLD: [number, number] = [70, 180]; // octave band used when there is no centre
+const KEEP_DIST = 0.75; // log2 distance from the centre below which a reading is kept as is
 
 /** Moves a reading by octaves into 70–180 BPM. */
 function foldTempo(bpm: number): number {
@@ -30,6 +31,9 @@ export function fitTempo(bpm: number | null | undefined, center: number | null):
   if (center === null) return foldTempo(bpm);
   const [min, max] = TEMPO_LIMITS;
   const dist = (x: number) => Math.abs(Math.log2(x / center));
+  // A misread tempo is off by a factor of 2. Keep a reading that is less than ~68% away from the
+  // centre: it is more likely a genuinely different tempo (e.g. a 90 BPM track in a 130 BPM playlist).
+  if (bpm >= min && bpm <= max && dist(bpm) <= KEEP_DIST) return bpm;
   const candidates = [bpm, bpm * 2, bpm / 2].filter((x) => x >= min && x <= max);
   if (candidates.length === 0) return null;
   return candidates.reduce((best, x) => (dist(x) < dist(best) ? x : best));

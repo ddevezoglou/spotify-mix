@@ -15,7 +15,7 @@ This lists the items the reviews found and left for later, plus the decisions ta
 | Saved sets keep only spec, order and cuts (`sm.sets.v2`) | Full profiles filled localStorage | Old `sm.sets.v1` entries are not read |
 | Removed scopes `playlist-modify-public` and `user-top-read` | Least privilege | Phase 3 may need to add `user-top-read` back |
 | Removed the Spotify artist-genres lookup (2026-11-09) | On the 531-track House playlist it returned 0 genres for 276 artists and failed for 48, blocking the coverage verdict. Genre now comes only from Last.fm tags | None while Spotify keeps the field empty |
-| The playlist is the genre: no genre field or gate, no sound words, waves fixed at 0.1; "enough data" = BPM + energy or valence; tempo 60–200 fitted to the playlist's centre (2026-12-12, user decision) | Sets came back empty: every track needed a house/techno tag and 110–150 BPM. The user treats each playlist as one genre | A stray track of another genre can enter a set. It gets a «πιθανώς X» note when tags exist (~20% of tracks); the audio-analysis embedding should cover the rest |
+| The playlist is the genre: no genre field or gate, no sound words; waves stay a form field (each form field now has a description); "enough data" = BPM + energy or valence; tempo 60–200 fitted to the playlist's centre (2026-12-12, user decision) | Sets came back empty: every track needed a house/techno tag and 110–150 BPM. The user treats each playlist as one genre | A stray track of another genre can enter a set. It gets a «πιθανώς X» note when tags exist (~20% of tracks); the audio-analysis embedding should cover the rest |
 | Set player: the browser (Web Playback SDK) is the primary device instead of Spotify Connect | Precise cuts and smooth fades. The tab is the device | If the tab closes, the music stops. A Connect driver can come later behind the same `PlaybackDriver` interface |
 | Fade-out ends exactly at the cut. The next track is prefired at end − measured latency. The device plays one track, so the next track may start at the residual fade level (no overlap) (updates design §7.2a) | No two tracks at once, and the cut lands on the phrase boundary | When latency varies, the first ~100 ms of the next track can be slightly quiet |
 | Corrections are stored per track as phrase offsets relative to the rule's point (not absolute time). Not for "full" style or tracks without BPM | They stay valid if the rules change, and apply to every set | A rule change shifts what an old correction means |
@@ -33,11 +33,12 @@ This lists the items the reviews found and left for later, plus the decisions ta
 - Tag checks are case-sensitive in places. Upstream lowercases everything, so the risk is low.
 - 2-opt recomputes the full path cost per candidate (O(n³) per pass). It is bounded by the 2 s cap, but blocks the main thread. Use deltas or a Web Worker if sets grow.
 - `bpmCost` has no guard for tolerance ≤ 0.02 or a BPM of 0.
-- Tests lack threshold-boundary cases (0.5 mood, 0.6 genre), a mood-before-genre ordering test, an energy-wave-following test, and a start-track rule test.
+- Tests lack a threshold-boundary case for the 0.5 mood mean and a start-track rule test.
 - The I2 refill re-runs ordering each round, which can take a few seconds on long sets.
 
 ### Data
-- Cached `bpm` is normalised to the range of that run. Phase 4 (more genres) should normalise `rawBpm` at read time.
+- Tempo: playlists centred near 180 BPM fold unstably (some readings stay ~177, some fold to ~90), and playlists above 180 BPM (hardcore) get a half-time centre.
+- Genre notes: a house remix whose first Last.fm tag is "pop" gets «πιθανώς pop». Informational only.
 - The first artist comes from `track.artists.split(", ")`, which breaks for artist names that contain ", ".
 - Deezer lookups run sequentially, which is slow on big playlists.
 - `onProgress` for features counts only tracks that were fetched.

@@ -1,7 +1,7 @@
 // Track selection: mood (energy + dark/bright) and vocals. A track must pass both gates.
 // There is no genre gate: the source playlist is the genre (design 2026-12-12).
 import type { TrackProfile } from "../data/profile";
-import { ENERGY_WAVE, type SetSpec } from "./spec";
+import type { SetSpec } from "./spec";
 
 export type ExcludeReason = "no-data" | "bpm" | "mood" | "vocals" | "duplicate";
 export interface Scored { profile: TrackProfile; mood: number; vocals: number; total: number }
@@ -18,7 +18,7 @@ const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 function moodTerms(p: TrackProfile, spec: SetSpec): { energy: number | null; valence: number | null } {
   const { energy, valence } = p.features;
   return {
-    energy: energy === null ? null : clamp01(Math.max(0, Math.abs(energy - spec.energy) - ENERGY_WAVE) / 0.4),
+    energy: energy === null ? null : clamp01(Math.max(0, Math.abs(energy - spec.energy) - spec.wave) / 0.4),
     valence: valence === null ? null : clamp01(Math.abs(valence - spec.valence) / 0.5),
   };
 }

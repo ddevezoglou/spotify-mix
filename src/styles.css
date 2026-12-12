@@ -46,3 +46,7 @@ tr.missing td { color: var(--danger); }
 .player .now { font-size: 18px; margin: 8px 0 4px; }
 button.vote { min-width: 64px; min-height: 64px; font-size: 28px; background: transparent; color: var(--text); border: 2px solid var(--line); padding: 8px 16px; }
 button.vote.on { border-color: var(--accent); background: rgba(30, 215, 96, 0.15); }
+.field { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px 4px; margin: 12px 0; }
+.field legend { padding: 0 6px; font-weight: 600; }
+.field .muted { margin: 4px 0 8px; }
+.field input[type="range"] { flex: 1; min-width: 200px; }
