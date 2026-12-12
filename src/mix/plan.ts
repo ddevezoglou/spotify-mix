@@ -63,7 +63,13 @@ function arrange(taken: TrackProfile[], spec: SetSpec, g: GenreProfile): SetItem
   });
 }
 
-const totalOf = (items: SetItem[]) => items.reduce((acc, it) => acc + length(it.segment), 0);
+/** Seconds two neighbours overlap in a Spotify Mix blend (about 8 bars). */
+export const MIX_OVERLAP_SEC = 12;
+
+/** Set length. Whole tracks ("full") play through Spotify Mix, which overlaps each transition. */
+const totalOf = (items: SetItem[], cutStyle: SetSpec["cutStyle"]) =>
+  items.reduce((acc, it) => acc + length(it.segment), 0) -
+  (cutStyle === "full" ? MIX_OVERLAP_SEC * Math.max(0, items.length - 1) : 0);
 
 export function planSet(profiles: TrackProfile[], spec: SetSpec, g: GenreProfile = HOUSE_TECHNO, failed = 0): SetPlan {
   const selection = selectTracks(profiles, spec);
@@ -84,7 +90,7 @@ export function planSet(profiles: TrackProfile[], spec: SetSpec, g: GenreProfile
   while (totalSec < targetSec && used < passed.length) {
     take(targetSec - totalSec);
     items = arrange(passed.slice(0, used), spec, g);
-    totalSec = totalOf(items);
+    totalSec = totalOf(items, spec.cutStyle);
   }
 
   const shortfallMin = Math.max(0, Math.ceil((targetSec - totalSec) / 60));

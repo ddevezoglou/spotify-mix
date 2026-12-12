@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { validateSpec, type CutStyle, type SetSpec, type Vocals } from "../mix/spec";
+import { validateSpec, type SetSpec, type Vocals } from "../mix/spec";
 
 interface Props {
   value: SetSpec;
@@ -7,7 +7,6 @@ interface Props {
 }
 
 const VOCALS: [Vocals, string][] = [["none", "όχι"], ["some", "λίγα"], ["any", "αδιάφορο"]];
-const CUTS: [CutStyle, string][] = [["full", "ολόκληρα"], ["club", "club"], ["fast", "γρήγορο"]];
 
 /** One form field in its own box: title, control, and a short description of what it does. */
 function Field({ title, help, children }: { title: string; help: ReactNode; children: ReactNode }) {
@@ -28,7 +27,7 @@ export function SpecForm({ value, onChange }: Props) {
   return (
     <div className="card">
       <h2>Προδιαγραφές set</h2>
-      <p className="muted">Το είδος είναι η playlist που διαλέγεις. Εδώ ορίζεις τη διάθεση, τη διάρκεια και το πώς κόβονται τα κομμάτια.</p>
+      <p className="muted">Το είδος είναι η playlist που διαλέγεις. Εδώ ορίζεις τη διάθεση και τη διάρκεια. Τις μεταβάσεις τις κάνει το Spotify Mix.</p>
 
       <Field title="Όνομα" help="Το όνομα της νέας playlist που θα φτιαχτεί στο Spotify.">
         <input aria-label="Όνομα" value={value.name} onChange={(e) => set({ name: e.target.value })} />
@@ -82,20 +81,9 @@ export function SpecForm({ value, onChange }: Props) {
 
       <Field
         title="Διάρκεια (λεπτά)"
-        help="Πόσο θα κρατήσει το set (30–720 λεπτά). Αν δεν βρεθούν αρκετά κομμάτια, θα δεις πόσα λεπτά βρέθηκαν. Δεν μπαίνουν κομμάτια που δεν ταιριάζουν."
+        help="Πόσο θα κρατήσει το set (30–720 λεπτά), με ολόκληρα κομμάτια και τις μεταβάσεις του Mix. Αν δεν βρεθούν αρκετά κομμάτια, θα δεις πόσα λεπτά βρέθηκαν. Δεν μπαίνουν κομμάτια που δεν ταιριάζουν."
       >
         <input aria-label="Διάρκεια" type="number" value={value.durationMin} onChange={(e) => set({ durationMin: num(e.target.value, value.durationMin) })} />
-      </Field>
-
-      <Field
-        title="Στυλ κοψίματος"
-        help="ολόκληρα: κάθε κομμάτι παίζει ολόκληρο. club: περίπου 3–4 λεπτά γύρω από το καλύτερο σημείο του. γρήγορο: περίπου 2 λεπτά, πιο συχνές αλλαγές."
-      >
-        {CUTS.map(([c, label]) => (
-          <label key={c}>
-            <input type="radio" name="cutStyle" checked={value.cutStyle === c} onChange={() => set({ cutStyle: c })} /> {label}
-          </label>
-        ))}
       </Field>
 
       {errors.length > 0 && (

@@ -23,7 +23,7 @@ export const DEFAULT_SPEC: SetSpec = {
   valence: 0.5,
   vocals: "any",
   durationMin: 60,
-  cutStyle: "club",
+  cutStyle: "full", // whole tracks: Spotify Mix chooses the transition points
 };
 
 const outside = (v: number, lo: number, hi: number) => !(v >= lo && v <= hi);

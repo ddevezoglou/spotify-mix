@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrackProfile } from "../data/profile";
-import { computeCoverage, planSet } from "./plan";
+import { computeCoverage, MIX_OVERLAP_SEC, planSet } from "./plan";
 import { DEFAULT_SPEC, type SetSpec } from "./spec";
 
 const spec: SetSpec = { ...DEFAULT_SPEC, bpm: [118, 135], energy: 0.6, valence: 0.5, vocals: "any", durationMin: 30, cutStyle: "fast" };
@@ -36,6 +36,12 @@ describe("planSet", () => {
     const plan = planSet(profiles, spec);
     expect(plan.items).toHaveLength(15); // 15 x 120 s = 30 min
     expect(plan.shortfallMin).toBe(0);
+  });
+  it("full style (Spotify Mix) counts the blend overlap of each transition", () => {
+    const profiles = Array.from({ length: 6 }, (_, i) => mk(`t${i}`));
+    const plan = planSet(profiles, { ...spec, cutStyle: "full", durationMin: 30 });
+    expect(plan.items).toHaveLength(6); // 5 x 360 - 4 x 12 = 1752 s < 1800 s, so a 6th track is needed
+    expect(plan.totalSec).toBe(6 * 360 - 5 * MIX_OVERLAP_SEC);
   });
   it("full style never cuts", () => {
     const profiles = Array.from({ length: 6 }, (_, i) => mk(`t${i}`));

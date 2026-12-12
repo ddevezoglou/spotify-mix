@@ -4,12 +4,12 @@ export interface GenreProfile {
   id: "house-techno";
   phraseBars: 16;
   minSegmentBars: 64;
-  bpmTolerance: 0.06;
+  bpmTolerance: number;
 }
 
 export const HOUSE_TECHNO: GenreProfile = {
   id: "house-techno",
   phraseBars: 16,
   minSegmentBars: 64,
-  bpmTolerance: 0.06,
+  bpmTolerance: 0.04, // Spotify Mix blends best within ~4% BPM
 };

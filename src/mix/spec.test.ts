@@ -19,6 +19,7 @@ describe("validateSpec", () => {
     expect(bad({ bpm: [120, 210] }).length).toBeGreaterThan(0);
   });
   it("defaults to no BPM filter", () => expect(DEFAULT_SPEC.bpm).toEqual([60, 200]));
+  it("defaults to whole tracks, for Spotify Mix", () => expect(DEFAULT_SPEC.cutStyle).toBe("full"));
   it("rejects min > max bpm", () => expect(bad({ bpm: [130, 120] }).length).toBeGreaterThan(0));
   it("rejects energy/valence outside 0..1", () => {
     expect(bad({ energy: 1.1 }).length).toBeGreaterThan(0);

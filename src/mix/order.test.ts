@@ -57,6 +57,13 @@ describe("energyTarget / transitionCost", () => {
   });
 });
 
+describe("Mix tolerance", () => {
+  it("treats a BPM jump above 4% as a bad transition", () => {
+    expect(transitionCost(mk("a", 120), mk("b", 125.5))).toBeGreaterThanOrEqual(3);
+    expect(transitionCost(mk("a", 120), mk("b", 124))).toBeLessThan(3);
+  });
+});
+
 describe("orderTracks", () => {
   it("returns empty and single inputs as is", () => {
     expect(orderTracks([], spec)).toEqual([]);

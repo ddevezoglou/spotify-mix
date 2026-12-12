@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { listSets } from "../data/sets";
+import { listSets, loadSet } from "../data/sets";
 import { voteCounts } from "../player/review";
 import { listSessions, unexportedCount } from "../player/store";
 import { exportAllFeedback } from "./download";
@@ -29,18 +29,42 @@ export function Sets({ onPlay, onReview }: Props) {
         <h2>Sets</h2>
         {sets.length === 0 && <p className="muted">Δεν υπάρχουν αποθηκευμένα sets.</p>}
         <ul>
+          {[...sets].reverse().map((s) => {
+            const url = loadSet(s.id)?.playlistUrl;
+            return (
+              <li key={s.id}>
+                {s.name} <span className="muted">{fmtDate(s.createdAt)}</span>{" "}
+                {url ? (
+                  <a href={url} target="_blank" rel="noreferrer">
+                    Άνοιγμα στο Spotify
+                  </a>
+                ) : (
+                  <span className="muted">(δεν έγινε playlist)</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="muted">Στο Spotify πάτα Mix πάνω από την playlist για μεταβάσεις DJ.</p>
+      </div>
+
+      <details className="card">
+        <summary>Πειραματικό: ο δικός μας player με κοψίματα</summary>
+        <p className="muted">
+          Παίζει κάθε κομμάτι μόνο από το καλό του σημείο, αλλά χωρίς blend: το Spotify δεν επιτρέπει σε άλλες εφαρμογές να
+          παίζουν δύο κομμάτια μαζί, οπότε η αλλαγή ακούγεται σαν κόψιμο. Θέλει Chrome ή Edge.
+        </p>
+        <ul>
           {[...sets].reverse().map((s) => (
             <li key={s.id}>
-              {s.name} <span className="muted">{fmtDate(s.createdAt)}</span>{" "}
+              {s.name}{" "}
               <button className="ghost" onClick={() => onPlay(s.id)}>
-                Παίξε
+                Παίξε με κοψίματα
               </button>
             </li>
           ))}
         </ul>
-      </div>
-      <div className="card">
-        <h2>Sessions</h2>
+        <h3>Sessions</h3>
         {pending > 0 && <p className="muted">{pending} sessions δεν έχουν εξαχθεί</p>}
         {error && <p className="error">{error}</p>}
         {sessions.length === 0 && <p className="muted">Δεν υπάρχουν sessions.</p>}
@@ -61,7 +85,7 @@ export function Sets({ onPlay, onReview }: Props) {
         <button className="ghost" disabled={sessions.length === 0} onClick={exportAll}>
           Κατέβασε feedback
         </button>
-      </div>
+      </details>
     </div>
   );
 }

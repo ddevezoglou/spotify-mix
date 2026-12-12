@@ -153,7 +153,6 @@ export function App() {
                 setMeta(EMPTY_META);
                 setView({ kind: "new" });
               }}
-              onPlay={(setId) => setView({ kind: "player", setId })}
             />
           )}
           {view.kind === "sets" && (

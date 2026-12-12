@@ -3,6 +3,7 @@ import { saveSet, setPlaylistUrl } from "../data/sets";
 import { TEMPO_LIMITS } from "../mix/music";
 import type { SetPlan } from "../mix/plan";
 import type { ExcludeReason } from "../mix/select";
+import { describeTransition } from "../mix/transitions";
 import { addItems, createPlaylist } from "../spotify/api";
 import { mmss } from "./format";
 
@@ -27,12 +28,12 @@ interface Props {
   meta: PlanMeta; // lives in App, so it survives remounts of this screen
   onMeta(patch: Partial<PlanMeta>): void;
   onBack(): void;
-  onPlay(setId: string): void;
 }
 
-export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
+export function Result({ plan, meta, onMeta, onBack }: Props) {
   const { spec, items, coverage, shortfallMin, selection, genreNotes } = plan;
   const otherCount = items.filter((it) => genreNotes.other[it.profile.track.id]).length;
+  const weak = items.slice(1).filter((it, i) => !describeTransition(items[i].profile, it.profile).smooth).length;
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { savedId, created, added, done } = meta;
@@ -72,16 +73,6 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
     } finally {
       setCreating(false);
     }
-  }
-
-  function play() {
-    const id = savedId ?? saveSet(plan, created?.url);
-    if (id === null) {
-      setNotSaved(true);
-      return;
-    }
-    onMeta({ savedId: id });
-    onPlay(id);
   }
 
   return (
@@ -132,8 +123,8 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
               <th>BPM</th>
               <th>Key</th>
               <th>Energy</th>
-              <th>Ρόλος</th>
-              <th>Τμήμα</th>
+              <th>Διάρκεια</th>
+              <th>Μετάβαση από το προηγούμενο</th>
             </tr>
           </thead>
           <tbody>
@@ -149,10 +140,8 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
                 <td>{it.profile.features.bpm !== null ? Math.round(it.profile.features.bpm) : "—"}</td>
                 <td>{it.profile.features.camelot ?? "—"}</td>
                 <td>{it.profile.features.energy !== null ? it.profile.features.energy.toFixed(2) : "—"}</td>
-                <td>{it.role}</td>
-                <td>
-                  {mmss(it.segment.startSec)}–{mmss(it.segment.endSec)}
-                </td>
+                <td>{mmss(it.segment.endSec - it.segment.startSec)}</td>
+                <td>{i === 0 ? "—" : transitionText(items[i - 1].profile, it.profile)}</td>
               </tr>
             ))}
           </tbody>
@@ -181,9 +170,6 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
             Δημιουργία playlist στο Spotify
           </button>
         )}
-        <button className="ghost" disabled={items.length === 0} onClick={play}>
-          Παίξε το set
-        </button>
         {created && (
           <a href={created.url} target="_blank" rel="noreferrer">
             Άνοιγμα στο Spotify
@@ -191,6 +177,27 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
         )}
       </div>
       {notSaved && <p className="error">Το set δεν αποθηκεύτηκε τοπικά (γεμάτος χώρος).</p>}
+
+      <div className="card">
+        <h3>Πώς το παίζεις με μίξη</h3>
+        <ol>
+          <li>Πάτα «Δημιουργία playlist στο Spotify».</li>
+          <li>Άνοιξε την playlist στο Spotify (desktop ή κινητό, χρειάζεται Premium).</li>
+          <li>
+            Πάτα <b>Mix</b> πάνω από τη λίστα. Το Spotify κάνει μόνο του τις μεταβάσεις (blend πάνω στον ρυθμό).
+          </li>
+          <li>
+            Μην πατήσεις <b>Smart Reorder</b>: ταξινομεί μόνο με BPM και τονικότητα και χαλά τη σειρά ενέργειας που έφτιαξε η
+            εφαρμογή.
+          </li>
+          <li>Όπου η στήλη «Μετάβαση» δείχνει ⚠, άκου τη μετάβαση και, αν θες, μετακίνησέ τη με το χέρι στο Mix.</li>
+        </ol>
+        {weak > 0 && (
+          <p className="muted">
+            {weak} από τις {items.length - 1} μεταβάσεις έχουν μεγάλη διαφορά BPM (πάνω από 4%) ή τονικότητα που δεν δένει.
+          </p>
+        )}
+      </div>
       {error && (
         <p className="error">
           {error}{" "}
@@ -201,4 +208,12 @@ export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
       )}
     </section>
   );
+}
+
+/** "+2% BPM · ✓ τονικότητα", with ⚠ when the blend may be rough. */
+function transitionText(a: { features: { bpm: number | null; camelot: string | null } }, b: typeof a): string {
+  const t = describeTransition(a, b);
+  const bpm = t.bpmDeltaPct === null ? "BPM ;" : `${t.bpmDeltaPct}% BPM`;
+  const key = t.keyOk === null ? "τονικότητα ;" : t.keyOk ? "τονικότητα ✓" : "τονικότητα ✗";
+  return `${t.smooth ? "" : "⚠ "}${bpm} · ${key}`;
 }
