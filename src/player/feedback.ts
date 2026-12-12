@@ -6,6 +6,8 @@ import type { CorrectionEvent, Session, TransitionRecord } from "./store";
 
 export const FADE_OUT_MS = 900;
 export const FADE_IN_MS = 200;
+export const OUT_TARGET_MS = 250;
+export const GAP_TARGET_MS = 300;
 
 export interface TransitionTiming {
   index: number;
@@ -102,7 +104,7 @@ export function timingStats(ts: TransitionRecord[]): TimingStats {
     outErrMsMax: maxAbs(outs),
     gapMsP50: median(gaps),
     gapMsMax: gaps.length ? Math.max(...gaps) : null,
-    withinTarget: used.filter((u) => Math.abs(u.out) <= 250 && u.gap < 300).length,
+    withinTarget: used.filter((u) => Math.abs(u.out) <= OUT_TARGET_MS && u.gap < GAP_TARGET_MS).length,
   };
 }
 

@@ -6,6 +6,10 @@ import { EMPTY_META, Result, type PlanMeta } from "./components/Result";
 import type { SetPlan } from "./mix/plan";
 import { Setup } from "./components/Setup";
 import { Player } from "./components/Player";
+import { Review } from "./components/Review";
+import { Sets } from "./components/Sets";
+import { endSession } from "./player/feedback";
+import { findResumable, saveSession, type Session } from "./player/store";
 
 type View =
   | { kind: "new" }
@@ -21,13 +25,17 @@ export function App() {
   const [plan, setPlan] = useState<SetPlan | null>(null);
   const [meta, setMeta] = useState<PlanMeta>(EMPTY_META);
   const [view, setView] = useState<View>({ kind: "new" });
+  const [resumable, setResumable] = useState<Session | null>(null);
   const [form, setForm] = useState<NewSetForm>(INITIAL_FORM);
 
   useEffect(() => {
     (async () => {
       try {
         await handleRedirect();
-        if (await getAccessToken()) setMe(await getMe());
+        if (await getAccessToken()) {
+          setMe(await getMe());
+          setResumable(findResumable());
+        }
       } catch (e) {
         setError(String(e instanceof Error ? e.message : e));
       } finally {
@@ -81,6 +89,30 @@ export function App() {
 
       {me && (
         <>
+          {resumable && view.kind !== "player" && (
+            <div className="card row">
+              <span>
+                Συνέχισε το set “{resumable.setName}” από το track {resumable.currentIndex + 1}
+              </span>
+              <button
+                onClick={() => {
+                  setView({ kind: "player", setId: resumable.setId, sessionId: resumable.id });
+                  setResumable(null);
+                }}
+              >
+                Συνέχισε
+              </button>
+              <button
+                className="ghost"
+                onClick={() => {
+                  saveSession(endSession(resumable, Date.now()));
+                  setResumable(null);
+                }}
+              >
+                Κλείσε το
+              </button>
+            </div>
+          )}
           {(view.kind === "new" || view.kind === "result" || view.kind === "sets") && (
             <nav className="tabs">
               <button className={view.kind !== "sets" ? "on" : ""} onClick={() => setView({ kind: plan ? "result" : "new" })}>
@@ -116,7 +148,12 @@ export function App() {
               onPlay={(setId) => setView({ kind: "player", setId })}
             />
           )}
-          {view.kind === "sets" && <p className="muted">Η λίστα των sets έρχεται σύντομα.</p>}
+          {view.kind === "sets" && (
+            <Sets
+              onPlay={(setId) => setView({ kind: "player", setId })}
+              onReview={(sessionId) => setView({ kind: "review", sessionId })}
+            />
+          )}
           {view.kind === "player" && (
             <Player
               key={`${view.setId}:${view.sessionId ?? ""}`}
@@ -126,14 +163,7 @@ export function App() {
               onEnd={(sessionId) => setView({ kind: "review", sessionId })}
             />
           )}
-          {view.kind === "review" && (
-            <div className="card">
-              <p>Η αξιολόγηση έρχεται σύντομα.</p>
-              <button className="ghost" onClick={() => setView({ kind: "new" })}>
-                Νέο set
-              </button>
-            </div>
-          )}
+          {view.kind === "review" && <Review sessionId={view.sessionId} onBack={() => setView({ kind: "sets" })} />}
         </>
       )}
     </main>
