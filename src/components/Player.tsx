@@ -27,9 +27,10 @@ interface Props {
   setId: string;
   sessionId?: string;
   onEnd(sessionId: string): void;
+  onExit(): void; // leave without a session (failed start)
 }
 
-export function Player({ setId, sessionId, onEnd }: Props) {
+export function Player({ setId, sessionId, onEnd, onExit }: Props) {
   const [set, setSet] = useState<SavedSet | null>(null);
   const [items, setItems] = useState<PlayItem[]>([]);
   const [index, setIndex] = useState(-1);
@@ -38,6 +39,8 @@ export function Player({ setId, sessionId, onEnd }: Props) {
   const [vote, setVote] = useState<"up" | "down" | null>(null);
   const [lastPair, setLastPair] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [initFailed, setInitFailed] = useState(false);
   const [foreign, setForeign] = useState(false);
   const [notSaved, setNotSaved] = useState(false);
   const [starting, setStarting] = useState(true);
@@ -98,11 +101,7 @@ export function Player({ setId, sessionId, onEnd }: Props) {
       },
       onDesync: (kind) => {
         if (kind === "foreign") setForeign(true);
-        else {
-          const m = "Το κομμάτι άλλαξε εκτός προγράμματος.";
-          setError(m);
-          commit((s) => addError(s, m, Date.now()));
-        }
+        else setNote("Ακολουθώ το track που διάλεξες.");
       },
       onEnd: finish,
     });
@@ -134,6 +133,7 @@ export function Player({ setId, sessionId, onEnd }: Props) {
     })().catch((e) => {
       if (!cancelled) {
         setStarting(false);
+        setInitFailed(true);
         setError(String(e instanceof Error ? e.message : e));
       }
     });
@@ -214,9 +214,15 @@ export function Player({ setId, sessionId, onEnd }: Props) {
           <button className="ghost" onClick={() => ctl.current?.skip()} disabled={!cur}>
             ⏭ Επόμενο
           </button>
-          <button className="ghost" onClick={finish} disabled={!sess.current}>
-            Τέλος
-          </button>
+          {sess.current && !initFailed ? (
+            <button className="ghost" onClick={finish}>
+              Τέλος
+            </button>
+          ) : (
+            <button className="ghost" onClick={onExit} disabled={starting}>
+              Πίσω
+            </button>
+          )}
         </div>
 
         {foreign && (
@@ -280,6 +286,7 @@ export function Player({ setId, sessionId, onEnd }: Props) {
             </button>
           </p>
         )}
+        {note && <p className="muted">{note}</p>}
         {error && <p className="error">{error}</p>}
       </div>
     </section>

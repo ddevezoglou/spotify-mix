@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { clearClientId, getAccessToken, getClientId, handleRedirect, login, logout } from "./spotify/auth";
 import { getMe } from "./spotify/api";
 import { INITIAL_FORM, NewSet, type NewSetForm } from "./components/NewSet";
-import { Result } from "./components/Result";
+import { EMPTY_META, Result, type PlanMeta } from "./components/Result";
 import type { SetPlan } from "./mix/plan";
 import { Setup } from "./components/Setup";
 import { Player } from "./components/Player";
@@ -19,6 +19,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<SetPlan | null>(null);
+  const [meta, setMeta] = useState<PlanMeta>(EMPTY_META);
   const [view, setView] = useState<View>({ kind: "new" });
   const [form, setForm] = useState<NewSetForm>(INITIAL_FORM);
 
@@ -97,6 +98,7 @@ export function App() {
               onForm={(patch) => setForm((f) => ({ ...f, ...patch }))}
               onPlan={(p) => {
                 setPlan(p);
+                setMeta(EMPTY_META);
                 setView({ kind: "result" });
               }}
             />
@@ -104,8 +106,11 @@ export function App() {
           {view.kind === "result" && plan && (
             <Result
               plan={plan}
+              meta={meta}
+              onMeta={(patch) => setMeta((m) => ({ ...m, ...patch }))}
               onBack={() => {
                 setPlan(null);
+                setMeta(EMPTY_META);
                 setView({ kind: "new" });
               }}
               onPlay={(setId) => setView({ kind: "player", setId })}
@@ -117,6 +122,7 @@ export function App() {
               key={`${view.setId}:${view.sessionId ?? ""}`}
               setId={view.setId}
               sessionId={view.sessionId}
+              onExit={() => setView({ kind: plan ? "result" : "sets" })}
               onEnd={(sessionId) => setView({ kind: "review", sessionId })}
             />
           )}

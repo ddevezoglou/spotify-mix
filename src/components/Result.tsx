@@ -14,15 +14,28 @@ const REASONS: Record<ExcludeReason, string> = {
   duplicate: "διπλό",
 };
 
-export function Result({ plan, onBack, onPlay }: { plan: SetPlan; onBack(): void; onPlay(setId: string): void }) {
+export interface PlanMeta {
+  savedId: string | null;
+  created: { id: string; url: string } | null;
+  added: number; // items already in the playlist; a retry resumes after them
+  done: boolean;
+}
+export const EMPTY_META: PlanMeta = { savedId: null, created: null, added: 0, done: false };
+
+interface Props {
+  plan: SetPlan;
+  meta: PlanMeta; // lives in App, so it survives remounts of this screen
+  onMeta(patch: Partial<PlanMeta>): void;
+  onBack(): void;
+  onPlay(setId: string): void;
+}
+
+export function Result({ plan, meta, onMeta, onBack, onPlay }: Props) {
   const { spec, items, coverage, shortfallMin, selection } = plan;
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<{ id: string; url: string } | null>(null);
-  const [added, setAdded] = useState(0); // items already in the playlist; a retry resumes after them
-  const [done, setDone] = useState(false);
+  const { savedId, created, added, done } = meta;
   const [notSaved, setNotSaved] = useState(false);
-  const [savedId, setSavedId] = useState<string | null>(null);
 
   const coverageText = `Κάλυψη δεδομένων: ${coverage.enoughPct}% (με ενέργεια/διάθεση: ${coverage.usablePct}%)`;
 
@@ -41,17 +54,17 @@ export function Result({ plan, onBack, onPlay }: { plan: SetPlan; onBack(): void
       if (!pl) {
         const description = `Spotify Mix · ${spec.genres.join(", ")} · ${spec.bpm[0]}–${spec.bpm[1]} BPM · ${spec.durationMin}′`;
         pl = await createPlaylist(spec.name, description);
-        setCreated(pl); // keep the link even if adding items fails; a retry reuses this playlist
+        onMeta({ created: pl }); // keep the link even if adding items fails; a retry reuses this playlist
       }
       const base = added;
-      await addItems(pl.id, items.map((i) => i.profile.track.uri).slice(base), (n) => setAdded(base + n));
+      await addItems(pl.id, items.map((i) => i.profile.track.uri).slice(base), (n) => onMeta({ added: base + n }));
       if (savedId) setNotSaved(!setPlaylistUrl(savedId, pl.url));
       else {
         const id = saveSet(plan, pl.url);
-        setSavedId(id);
+        onMeta({ savedId: id });
         setNotSaved(id === null);
       }
-      setDone(true);
+      onMeta({ done: true });
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally {
@@ -65,7 +78,7 @@ export function Result({ plan, onBack, onPlay }: { plan: SetPlan; onBack(): void
       setNotSaved(true);
       return;
     }
-    setSavedId(id);
+    onMeta({ savedId: id });
     onPlay(id);
   }
 
