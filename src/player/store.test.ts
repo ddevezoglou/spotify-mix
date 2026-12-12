@@ -68,14 +68,26 @@ describe("sessions", () => {
     expect(loadSession("a")?.currentIndex).toBe(4);
   });
 
-  it("keeps 30 and drops an ended one before the active one", () => {
+  it("keeps 30 and drops a stored ended session before active ones", () => {
+    saveSession(session("old-ended", { startedAt: 2, status: "ended" }));
     saveSession(session("active", { startedAt: 1, status: "active" }));
-    for (let i = 2; i <= 30; i++) saveSession(session(`s${i}`, { startedAt: i, status: "active" }));
-    saveSession(session("old-ended", { startedAt: 2.5, status: "ended" }));
-    const all = listSessions();
-    expect(all).toHaveLength(30);
-    expect(all.find((s) => s.id === "old-ended")).toBeUndefined();
-    expect(all.find((s) => s.id === "active")).toBeDefined();
+    for (let i = 3; i <= 30; i++) saveSession(session(`s${i}`, { startedAt: i, status: "active" }));
+    expect(listSessions()).toHaveLength(30);
+    expect(saveSession(session("new", { startedAt: 100, status: "active" }))).toBe(true);
+    const ids = listSessions().map((s) => s.id);
+    expect(ids).toHaveLength(30);
+    expect(ids).not.toContain("old-ended");
+    expect(ids).toContain("new");
+    expect(ids).toContain("active");
+  });
+
+  it("never evicts the session being saved", () => {
+    for (let i = 10; i < 40; i++) saveSession(session(`a${i}`, { startedAt: i, status: "active" }));
+    expect(saveSession(session("old-ended", { startedAt: 1, status: "ended" }))).toBe(true);
+    const ids = listSessions().map((s) => s.id);
+    expect(ids).toHaveLength(30);
+    expect(ids).toContain("old-ended");
+    expect(ids).not.toContain("a10");
   });
 
   it("drops an exported session first", () => {

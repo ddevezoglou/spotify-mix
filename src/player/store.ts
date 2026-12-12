@@ -93,7 +93,9 @@ export function saveSession(s: Session): boolean {
   while (list.length > MAX_SESSIONS) {
     const byAge = [...list].sort((a, b) => a.startedAt - b.startedAt);
     const victim =
-      byAge.find((x) => x.exportedAt !== null || x.status === "ended") ?? byAge.find((x) => x.id !== s.id) ?? byAge[0];
+      byAge.find((x) => x.id !== s.id && (x.exportedAt !== null || x.status === "ended")) ??
+      byAge.find((x) => x.id !== s.id) ??
+      byAge[0];
     list.splice(list.indexOf(victim), 1);
   }
   try {
