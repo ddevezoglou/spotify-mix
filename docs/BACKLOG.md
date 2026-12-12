@@ -6,7 +6,7 @@ This lists the items the reviews found and left for later, plus the decisions ta
 | Decision | Why | Cost if wrong |
 |---|---|---|
 | Free AI = Cloudflare Workers AI, not Gemini | Gemini's free tier is not allowed for apps serving EEA users | — |
-| Player: Spotify Connect primary, Web Playback SDK fallback | With Connect, music keeps playing if the tab dies | Background timers are riskier, so check in Phase 2 |
+| Player: Spotify Connect primary, Web Playback SDK fallback | With Connect, music keeps playing if the tab dies | Superseded by the next row (2026-12-12) |
 | The Worker accepts any valid Spotify user (no allowlist) | By design: anyone with their own Client ID may use the app | A third party could use up the Last.fm quota until per-user rate limits land (Phase 3) |
 | Failed lookups (features, tags, genres) are never cached, only genuine "not found" (expires after 3 days) | Coverage must not be distorted | A few extra calls |
 | Mood gate: mean ≥ 0.5 **and** each term ≤ 0.6 (`MAX_MOOD_TERM`) | Spec anti-goal: no vibe-breaking track | Fewer tracks pass. Tune the constants in `src/mix/select.ts` |
@@ -14,8 +14,19 @@ This lists the items the reviews found and left for later, plus the decisions ta
 | Coverage go = enough ≥ 80% **and** failed = 0. "Usable" % is also shown | An honest Phase 0 measurement | — |
 | Saved sets keep only spec, order and cuts (`sm.sets.v2`) | Full profiles filled localStorage | Old `sm.sets.v1` entries are not read |
 | Removed scopes `playlist-modify-public` and `user-top-read` | Least privilege | Phase 3 may need to add `user-top-read` back |
+| Set player: the browser (Web Playback SDK) is the primary device instead of Spotify Connect | Precise cuts and smooth fades. The tab is the device | If the tab closes, the music stops. A Connect driver can come later behind the same `PlaybackDriver` interface |
+| Fade-out ends exactly at the cut. The next track is prefired at end − measured latency. The device plays one track, so the next track may start at the residual fade level (no overlap) | No two tracks at once, and the cut lands on the phrase boundary | When latency varies, the first ~100 ms of the next track can be slightly quiet |
+| Corrections are stored per track as phrase offsets relative to the rule's point (not absolute time). Not for "full" style or tracks without BPM | They stay valid if the rules change, and apply to every set | A rule change shifts what an old correction means |
+| Only one active session at a time. Starting a new set ends any other active session | Two sessions would fight over one device and one resume bar | A forgotten session is ended without a review |
+| Feedback goes to Claude through an exported JSON file. No Claude API in the app for now. "Discover" stays outside the app (ask Claude for a playlist, then use it as a source) | No key and no cost for end users | Analysis is manual. Add the API in the Worker only if it proves needed |
 
 ## Open items (can wait)
+### Set player (Phase 2)
+- Engine: an abandoned load that lands on a set track is followed as a jump and can stall on a paused track. Stop during a load can blip the next track at full volume until pause lands. A never-settling play keeps later starts waiting up to 8 s. Autoplay after a natural end on a Connect device could read as a foreign track. `onTrack` fires at prefire, before audible. No polling while paused. `main().catch` doesn't restore volume. `engine.ts` is ~440 lines (consider a split).
+- Driver: the play timeout doesn't abort the fetch (use an `AbortSignal`). `createPlayer` can hang on `not_ready` (wrap in a timeout). ~45 volume calls per fade, so throttle them for a future Connect driver.
+- UI: the Player error/note is never cleared. Start corrections show immediately though they apply next time. The Review comment saves on each keystroke. `endOtherActive` runs before the new session's save is confirmed.
+- Tests: `timingStats` edge cases (interrupted/null). Store item-shape validation on corrupt data.
+
 ### Selection and ordering (tune after real sets)
 - Genre is the max over all tags, including artist-level fallback tags. One artist-level "house" tag can let a techno track into a deep-house set at 0.6. Consider weighting track-level tags first.
 - Tag checks are case-sensitive in places. Upstream lowercases everything, so the risk is low.
