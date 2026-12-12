@@ -1,0 +1,203 @@
+import { describe, expect, it } from "vitest";
+import type { PlayItem } from "./cues";
+import { runSet, type EngineOptions } from "./engine";
+import { FADE_IN_MS, FADE_OUT_MS, type TransitionTiming } from "./feedback";
+import { FakeClock, FakeDriver, type FakeDriverOptions } from "./fakes";
+
+const item = (id: string, startSec: number, endSec: number): PlayItem => ({
+  id,
+  uri: `spotify:track:${id}`,
+  name: id,
+  artists: "Artist",
+  bpm: 124,
+  camelot: "8A",
+  energy: 0.7,
+  durationSec: 300,
+  planned: { startSec, endSec },
+  segment: { startSec, endSec },
+});
+
+const A = item("A", 10, 40);
+const B = item("B", 20, 50);
+const C = item("C", 30, 60);
+
+function setup(items: PlayItem[], driverOpts: Partial<FakeDriverOptions> = {}, extra: Partial<EngineOptions> = {}) {
+  const clock = new FakeClock();
+  const driver = new FakeDriver(clock, { latencyMs: 200, ...driverOpts });
+  const ev = {
+    tracks: [] as number[],
+    transitions: [] as TransitionTiming[],
+    errors: [] as string[],
+    desyncs: [] as [string, number | null][],
+    ended: false,
+  };
+  const ctl = runSet(driver, items, {
+    volume: 0.8,
+    fadeOutMs: FADE_OUT_MS,
+    fadeInMs: FADE_IN_MS,
+    clock,
+    onTrack: (i) => ev.tracks.push(i),
+    onTransition: (t) => ev.transitions.push(t),
+    onError: (m) => ev.errors.push(m),
+    onDesync: (k, i) => ev.desyncs.push([k, i]),
+    onEnd: () => (ev.ended = true),
+    ...extra,
+  });
+  return { clock, driver, ctl, ev };
+}
+
+/** Last volume the device had when `uri` first became audible. */
+function volumeWhenAudible(driver: FakeDriver, uri: string): number {
+  const at = driver.log.findIndex((e) => e.kind === "audible" && e.uri === uri);
+  expect(at).toBeGreaterThan(-1);
+  const vols = driver.log.slice(0, at).filter((e) => e.kind === "volume");
+  return vols.length ? (vols[vols.length - 1] as { v: number }).v : 1;
+}
+
+/** Position of `p` (ms) when its volume was first set to 0 while it played. */
+function silencedAt(driver: FakeDriver, p: PlayItem): number {
+  const e = driver.log.find((x) => x.kind === "volume" && x.v === 0 && x.uri === p.uri && x.positionMs > p.segment.startSec * 1000);
+  expect(e).toBeDefined();
+  return (e as { positionMs: number }).positionMs;
+}
+
+const playingAt = (driver: FakeDriver, p: PlayItem, ms: number) => () => {
+  const s = driver.snapshot();
+  return s?.uri === p.uri && s.positionMs >= ms;
+};
+
+describe("runSet", () => {
+  it("plays each item from its start", async () => {
+    const { clock, driver, ev } = setup([A, B]);
+    await clock.run();
+    expect(driver.plays).toEqual([
+      { uri: A.uri, positionMs: 10000 },
+      { uri: B.uri, positionMs: 20000 },
+    ]);
+    expect(ev.tracks).toEqual([0, 1]);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("never overlaps", async () => {
+    const { clock, driver } = setup([A, B]);
+    await clock.run();
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+    expect(Math.abs(silencedAt(driver, A) - 40000)).toBeLessThanOrEqual(250);
+  });
+
+  it("reports timing within target", async () => {
+    const { clock, ev } = setup([A, B]);
+    await clock.run();
+    expect(ev.transitions).toHaveLength(1);
+    const t = ev.transitions[0];
+    expect(t).toMatchObject({ index: 1, fromId: "A", toId: "B", plannedEndSec: 40, plannedStartSec: 20, skipped: false, interrupted: false });
+    expect(Math.abs(t.actualOutSec! - 40)).toBeLessThanOrEqual(0.25);
+    expect(t.gapMs).not.toBeNull();
+    expect(t.gapMs!).toBeLessThan(300);
+    expect(Math.abs(t.actualInSec! - 20)).toBeLessThanOrEqual(0.05);
+  });
+
+  it("adapts to slow devices", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B, C], { latencyMs: 600 });
+    await clock.run();
+    expect(ev.transitions).toHaveLength(2);
+    expect(ev.transitions[1].gapMs!).toBeLessThan(300);
+    expect(ctl.latencyMs).toBe(600);
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+    expect(volumeWhenAudible(driver, C.uri)).toBeLessThanOrEqual(0.01);
+  });
+
+  it("setEnd applies to the current track", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 15000));
+    ctl.setEnd(0, 30);
+    await clock.run();
+    expect(Math.abs(silencedAt(driver, A) - 30000)).toBeLessThanOrEqual(250);
+    expect(ev.transitions[0].plannedEndSec).toBe(30);
+    expect(Math.abs(ev.transitions[0].actualOutSec! - 30)).toBeLessThanOrEqual(0.25);
+  });
+
+  it("moves on when a track ends early", async () => {
+    const { clock, driver, ev } = setup([A, B], { endAtSec: { [A.uri]: 35 } });
+    await clock.run();
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+    expect(driver.log.some((e) => e.kind === "audible" && e.uri === B.uri)).toBe(true);
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("jumps when the user picks another set track", async () => {
+    const { clock, driver, ev } = setup([A, B, C]);
+    await clock.run(playingAt(driver, A, 20000));
+    driver.userPlay(C.uri, 30000);
+    await clock.run();
+    expect(ev.desyncs).toEqual([["jumped", 2]]);
+    expect(ev.tracks).toEqual([0, 2]);
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
+    expect(ev.transitions).toHaveLength(1);
+    expect(ev.transitions[0]).toMatchObject({ index: 2, fromId: "A", toId: "C", interrupted: true });
+    expect(Math.abs(silencedAt(driver, C) - 60000)).toBeLessThanOrEqual(250);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("stops on a foreign track", async () => {
+    const { clock, driver, ev } = setup([A, B, C]);
+    await clock.run(playingAt(driver, A, 20000));
+    driver.userPlay("spotify:track:other", 0);
+    const mark = driver.log.length;
+    await clock.run();
+    expect(ev.desyncs).toEqual([["foreign", null]]);
+    expect(driver.log.slice(mark).filter((e) => e.kind === "play" || e.kind === "volume")).toEqual([]);
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
+    expect(ev.ended).toBe(false);
+  });
+
+  it("retries a failed play once, then skips", async () => {
+    const { clock, driver, ev } = setup([A, B, C], { failPlays: { [B.uri]: 2 } });
+    await clock.run();
+    expect(driver.plays.filter((p) => p.uri === B.uri)).toHaveLength(2);
+    expect(ev.errors).toHaveLength(1);
+    expect(driver.plays.at(-1)).toEqual({ uri: C.uri, positionMs: 30000 });
+    expect(volumeWhenAudible(driver, C.uri)).toBeLessThanOrEqual(0.01);
+    expect(ev.transitions).toHaveLength(1);
+    expect(ev.transitions[0]).toMatchObject({ index: 2, fromId: "A", toId: "C" });
+    expect(ev.ended).toBe(true);
+  });
+
+  it("skip records a skipped transition", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 20000));
+    ctl.skip();
+    await clock.run();
+    expect(ev.transitions).toHaveLength(1);
+    const t = ev.transitions[0];
+    expect(t).toMatchObject({ index: 1, fromId: "A", toId: "B", skipped: true });
+    expect(t.actualOutSec!).toBeGreaterThanOrEqual(20.1);
+    expect(t.actualOutSec!).toBeLessThanOrEqual(20.3); // skip lands on the next tick (≤ 100 ms) + 150 ms fade
+    expect(driver.plays.at(-1)).toEqual({ uri: B.uri, positionMs: 20000 });
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+  });
+
+  it("pause freezes the cut logic", async () => {
+    const { clock, driver, ctl } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 20000));
+    await ctl.pause();
+    const before = driver.log.length;
+    await clock.advanceTo(clock.now() + 10000);
+    expect(driver.snapshot()).toMatchObject({ uri: A.uri, paused: true });
+    expect(driver.log.slice(before).filter((e) => e.kind !== "pause")).toEqual([]);
+    await ctl.resume();
+    await clock.run();
+    expect(Math.abs(silencedAt(driver, A) - 40000)).toBeLessThanOrEqual(250);
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri, B.uri]);
+  });
+
+  it("stop ends playback without further tracks", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 20000));
+    ctl.stop();
+    await clock.run();
+    expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
+    expect(ev.ended).toBe(false);
+  });
+});
