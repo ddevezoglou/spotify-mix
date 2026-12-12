@@ -18,8 +18,9 @@ The user writes in Greek. Answer in Greek: simple, short and complete.
 - No API keys and no cost for end users. Every user brings their own Spotify Client ID, using the in-app guide.
 - No unofficial or private Spotify APIs.
 
-## Current state (2026-11-09)
-- **Engine v1 is done.** The flow is: playlist or Saved → form → selection → order → cuts → new Spotify playlist, plus a data-coverage report. 113 tests pass.
+## Current state (2026-12-12)
+- **Engine v1 is done.** The flow is: playlist or Saved → form → selection → order → cuts → new Spotify playlist, plus a data-coverage report.
+- **Phase 2 set player is built and merged into `main` (2026-12-12, not pushed yet).** The browser is the device (Web Playback SDK). It plays a saved set with cuts and fades, 👍/👎 per transition, ±1 phrase corrections, a Review screen, a Sets history, resume after reload, and a feedback JSON export. 198 tests pass. The audio itself is not yet checked by hand.
 - **Live site:** https://ddevezoglou.github.io/spotify-mix/ (GitHub Pages, deployed from `main` by `.github/workflows/pages.yml`).
 - **Worker:** https://spotify-mix-worker.ddevezoglou.workers.dev (Cloudflare). It holds the `LASTFM_API_KEY` secret, `ALLOWED_ORIGINS` is set in `worker/wrangler.toml`, and the repo variable `WORKER_URL` points to it.
 - **Phase 0 coverage (2026-11-09): 28%, no-go.** House playlist has 531 tracks. ReccoBeats covers 212. Deezer has the rest but with `bpm: 0`. Spotify artist genres come back empty, so that lookup was removed. Last.fm gives a clean subgenre for only 20% of tracks.
@@ -31,8 +32,10 @@ The user writes in Greek. Answer in Greek: simple, short and complete.
 
 ## Next
 1. **Run the audio-analysis plan, starting with Task 1 (spike).** The execution method was not chosen yet. Recommendation: native (implement in-session, one final review). The user opens `spike.html` on the live site and sends back the JSON.
-2. **Phase 2 plan:** the set player with cuts. Spotify Connect is the primary device (the music keeps playing if the tab dies) and the Web Playback SDK is the fallback. It needs a background-timing check, user cue corrections, and LRCLIB chorus detection.
-3. **Phase 3 plan:** free-text prompts through Cloudflare Workers AI (Gemini's free tier is not allowed for EEA users), a "whole Spotify" source, and per-user rate limits in the Worker.
+2. **Player check (user):** a manual audio check, then a 2-hour endurance test with the tab in the background. Record the numbers in the README (median and max error, gap, `withinTarget` ≥ 95%). Then export the feedback and hand the JSON to Claude to tune the cut rules.
+3. **Connect driver:** a Spotify Connect `PlaybackDriver`, so the music keeps playing if the tab dies. Needs throttled volume calls. LRCLIB chorus detection can follow.
+4. **Claude API in the Worker:** only if the exported-feedback workflow proves too manual.
+5. **Phase 3 plan:** free-text prompts through Cloudflare Workers AI (Gemini's free tier is not allowed for EEA users), a "whole Spotify" source, and per-user rate limits in the Worker.
 
 ## Dev
 - `npm test` · `npm run typecheck` (checks app and worker) · `npm run dev` (http://127.0.0.1:5173/) · `npm run worker:dev` (needs `worker/.dev.vars`) · `npm run worker:deploy`

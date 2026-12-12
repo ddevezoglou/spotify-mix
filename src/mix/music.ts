@@ -32,7 +32,7 @@ export interface Segment {
 
 export const GRID_BARS = 16; // cues land on 16-bar phrase boundaries
 export const SEGMENT_BARS: Record<Exclude<SegmentMode, "full">, number> = { fast: 64, club: 112 };
-const CLUB_LEAD_IN_BARS = 48; // club mode starts with the groove before the drop
+export const CLUB_LEAD_IN_BARS = 48; // club mode starts with the groove before the drop
 
 /**
  * Pick which part of a track to play. Heuristic: tracks start on a downbeat and are built
