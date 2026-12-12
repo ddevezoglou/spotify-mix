@@ -4,7 +4,7 @@ import { runSet, type EngineOptions } from "./engine";
 import { FADE_IN_MS, FADE_OUT_MS, type TransitionTiming } from "./feedback";
 import { FakeClock, FakeDriver, type FakeDriverOptions } from "./fakes";
 
-const item = (id: string, startSec: number, endSec: number): PlayItem => ({
+const item = (id: string, startSec: number, endSec: number, durationSec = 300): PlayItem => ({
   id,
   uri: `spotify:track:${id}`,
   name: id,
@@ -12,7 +12,7 @@ const item = (id: string, startSec: number, endSec: number): PlayItem => ({
   bpm: 124,
   camelot: "8A",
   energy: 0.7,
-  durationSec: 300,
+  durationSec,
   planned: { startSec, endSec },
   segment: { startSec, endSec },
 });
@@ -147,7 +147,9 @@ describe("runSet", () => {
     const mark = driver.log.length;
     await clock.run();
     expect(ev.desyncs).toEqual([["foreign", null]]);
-    expect(driver.log.slice(mark).filter((e) => e.kind === "play" || e.kind === "volume")).toEqual([]);
+    const after = driver.log.slice(mark).filter((e) => e.kind === "play" || e.kind === "volume");
+    expect(after.map((e) => [e.kind, (e as { v?: number }).v])).toEqual([["volume", 0.8]]);
+    expect(driver.volume).toBe(0.8);
     expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
     expect(ev.ended).toBe(false);
   });
@@ -198,7 +200,65 @@ describe("runSet", () => {
     ctl.stop();
     await clock.run();
     expect(driver.plays.map((p) => p.uri)).toEqual([A.uri]);
+    expect(driver.snapshot()).toMatchObject({ uri: A.uri, paused: true });
+    expect(driver.volume).toBe(0.8);
     expect(ev.ended).toBe(false);
+  });
+
+  it("stop while the next track loads leaves the device paused", async () => {
+    const { clock, driver, ctl, ev } = setup([A, B], { latencyMs: 600 });
+    await clock.run(() => driver.plays.length === 2);
+    ctl.stop();
+    await clock.run();
+    expect(driver.log.some((e) => e.kind === "audible" && e.uri === B.uri)).toBe(true); // it still landed
+    expect(driver.snapshot()).toMatchObject({ uri: B.uri, paused: true });
+    expect(driver.volume).toBe(0.8);
+    expect(ev.ended).toBe(false);
+  });
+
+  it("cuts a track whose end cue is its natural end like any other cut", async () => {
+    const full = item("F", 0, 40, 40);
+    const { clock, driver, ev } = setup([full, B], { endAtSec: { [full.uri]: 40 } });
+    await clock.run();
+    expect(Math.abs(silencedAt(driver, full) - 40000)).toBeLessThanOrEqual(250);
+    const step = (0.8 * 20) / FADE_OUT_MS;
+    const vols = driver.log.filter((e) => e.kind === "volume").map((e) => (e as { v: number }).v);
+    for (let k = 1; k < vols.length; k++) expect(vols[k - 1] - vols[k]).toBeLessThanOrEqual(step + 1e-9);
+    expect(ev.transitions[0].gapMs!).toBeLessThan(300);
+    expect(volumeWhenAudible(driver, B.uri)).toBeLessThanOrEqual(0.01);
+    expect(ev.ended).toBe(true);
+  });
+
+  it("never races a load it gave up on", async () => {
+    // B's play hangs 9 s: the engine gives up after 8 s, but B still lands later.
+    const { clock, driver, ev } = setup([A, B, C], { slowPlays: { [B.uri]: 9000 } });
+    await clock.run();
+    expect(ev.errors).toHaveLength(1);
+    expect(ev.desyncs).toEqual([]);
+    const bLand = driver.log.findIndex((e) => e.kind === "audible" && e.uri === B.uri);
+    const cPlay = driver.log.findIndex((e) => e.kind === "play" && e.uri === C.uri);
+    expect(bLand).toBeGreaterThan(-1);
+    expect(cPlay).toBeGreaterThan(bLand); // C is sent only after B's request settled
+    expect(driver.log.slice(bLand, cPlay).some((e) => e.kind === "pause")).toBe(true); // stale B paused
+    expect(driver.plays.filter((p) => p.uri === B.uri)).toHaveLength(1); // no late retry
+    expect(ev.transitions).toHaveLength(1);
+    expect(ev.transitions[0]).toMatchObject({ fromId: "A", toId: "C" });
+    expect(ev.ended).toBe(true);
+  });
+
+  it("keeps cutting on time when the device state is lost", async () => {
+    const { clock, driver, ev } = setup([A, B]);
+    await clock.run(playingAt(driver, A, 15000));
+    driver.stateNull = true; // playback goes on, state() returns null from now on
+    await clock.run();
+    expect(ev.errors).toHaveLength(1);
+    expect(Math.abs(silencedAt(driver, A) - 40000)).toBeLessThanOrEqual(250);
+    expect(driver.plays).toEqual([
+      { uri: A.uri, positionMs: 10000 },
+      { uri: B.uri, positionMs: 20000 },
+    ]);
+    expect(Math.abs(silencedAt(driver, B) - 50000)).toBeLessThanOrEqual(250);
+    expect(ev.ended).toBe(true);
   });
 
   it("ramps smoothly when the device is faster than the estimate", async () => {
@@ -257,7 +317,9 @@ describe("runSet", () => {
     const mark = driver.log.length;
     await clock.run();
     expect(ev.desyncs).toEqual([["foreign", null]]);
-    expect(driver.log.slice(mark).filter((e) => e.kind === "play" || e.kind === "volume")).toEqual([]);
+    const after = driver.log.slice(mark).filter((e) => e.kind === "play" || e.kind === "volume");
+    expect(after.map((e) => [e.kind, (e as { v?: number }).v])).toEqual([["volume", 0.8]]);
+    expect(driver.volume).toBe(0.8);
     expect(ev.ended).toBe(false);
   });
 

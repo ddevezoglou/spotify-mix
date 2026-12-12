@@ -15,6 +15,9 @@ export interface PlaybackState {
 /**
  * One playback device.
  * - `state()` returns null rather than throwing on transient errors (a throw is treated as null).
+ *   While it stays null the engine dead-reckons the position, so cuts stay on time.
+ * - `play()` should settle (resolve or reject) within a few seconds: the engine never sends a new
+ *   play while an earlier one is still pending (it gives up waiting after START_TIMEOUT_MS).
  * - A rejected `setVolume`/`pause`/`resume` is reported through `onError`; the engine carries on.
  */
 export interface PlaybackDriver {
@@ -66,11 +69,14 @@ const RETRY_MS = 500;
 const START_TIMEOUT_MS = 8000;
 const INITIAL_LATENCY_MS = 300;
 const ENDED_MARGIN_MS = 500;
+const LOST_STATE_MS = 5000;
 
 interface PlayHandle {
   index: number;
   calledAt: number; // when the latest attempt was sent
   ok: boolean | null; // null while pending
+  okAt: number; // when play resolved
+  abandoned: boolean; // the engine stopped waiting for it: no retry, and pause it if it lands late
 }
 interface Audible {
   at: number;
@@ -110,6 +116,10 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
   let vol = -1; // last volume the device accepted (unknown at first)
   let volFailing = false;
   let prefired: PlayHandle | null = null;
+  let current = -1; // item the engine is loading or playing
+  const inflight = new Set<PlayHandle>();
+  let nullSince: number | null = null;
+  let lostReported = false;
 
   const latencyMs = () => (latencies.length ? median(latencies) : INITIAL_LATENCY_MS);
   // Each value is held for one fast tick, so it is the ramp's level at the *end* of that tick:
@@ -117,7 +127,26 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
   const fadeOutLevel = (remainingMs: number) => opts.volume * clamp01((remainingMs - TICK_FAST) / opts.fadeOutMs);
   const skipLevel = (skipAt: number | null, t: number) =>
     skipAt === null ? opts.volume : opts.volume * clamp01(1 - (t - skipAt) / SKIP_FADE_MS);
-  const readState = () => driver.state().catch(() => null);
+
+  /** Reads the device state; reports once when it has been missing for LOST_STATE_MS. */
+  async function readState(): Promise<(PlaybackState & { uri: string }) | null> {
+    const s = await driver.state().catch(() => null);
+    const t = clock.now();
+    if (s?.uri) [nullSince, lostReported] = [null, false];
+    else {
+      nullSince ??= t;
+      if (t - nullSince >= LOST_STATE_MS && !lostReported && !stopped) {
+        lostReported = true;
+        opts.onError?.("Η συσκευή δεν δίνει θέση αναπαραγωγής. Τα κοψίματα συνεχίζουν με εκτίμηση.");
+      }
+    }
+    return s?.uri ? { ...s, uri: s.uri } : null;
+  }
+
+  function halt() {
+    stopped = true;
+    for (const h of inflight) h.abandoned = true;
+  }
 
   async function attempt(f: () => Promise<void>): Promise<boolean> {
     try {
@@ -143,23 +172,26 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
 
   /** Sends play for item i (one retry after RETRY_MS) without waiting for it. */
   function sendPlay(i: number): PlayHandle {
-    const h: PlayHandle = { index: i, calledAt: clock.now(), ok: null };
+    const h: PlayHandle = { index: i, calledAt: clock.now(), ok: null, okAt: 0, abandoned: false };
     const { uri, segment } = items[i];
+    inflight.add(h);
     void (async () => {
-      for (let attempt = 0; attempt < 2 && !stopped; attempt++) {
-        if (attempt) await clock.sleep(RETRY_MS);
-        if (stopped) break;
+      for (let n = 0; n < 2; n++) {
+        if (n) await clock.sleep(RETRY_MS);
+        if (stopped || h.abandoned) break;
         h.calledAt = clock.now();
         try {
           await driver.play(uri, Math.round(segment.startSec * 1000));
-          h.ok = true;
+          [h.ok, h.okAt] = [true, clock.now()];
+          // Landed after the engine gave up on it (stop, timeout, desync): don't let it play on.
+          if (h.abandoned && (stopped || current !== i)) await attempt(() => driver.pause());
           return;
         } catch {
           // retried once, then reported by the caller
         }
       }
       h.ok = false;
-    })();
+    })().finally(() => inflight.delete(h));
     return h;
   }
 
@@ -189,7 +221,11 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
       const s = await readState();
       if (stopped) return STOP;
       const t = clock.now();
-      if (s?.uri) {
+      if (!s) {
+        // No state: trust a resolved play, and keep ramping the outgoing track by dead reckoning.
+        if (h.ok === true) return { kind: "audible", a: { at: t, posMs: items[i].segment.startSec * 1000 + t - h.okAt } };
+        if (prev) await fadeOutgoing(prev, prev.lastPos + (t - prev.lastT), t);
+      } else {
         old ??= s.uri;
         if (s.uri === uri) {
           const here = s.paused ? null : { at: t, posMs: s.positionMs };
@@ -219,6 +255,8 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     let pausedAt: number | null = null;
     let lastPos = a.posMs;
     let skipAt: number | null = null;
+    let seenT = a.at; // last real observation, for dead reckoning
+    let seenPos = a.posMs;
     for (;;) {
       if (stopped) return STOP;
       if (paused) {
@@ -226,16 +264,20 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
         await clock.sleep(TICK_SLOW);
         continue;
       }
-      if (pausedAt !== null) [fadeFrom, pausedAt] = [fadeFrom + clock.now() - pausedAt, null];
-      const s = await readState();
+      if (pausedAt !== null) {
+        const d: number = clock.now() - pausedAt;
+        [fadeFrom, seenT, pausedAt] = [fadeFrom + d, seenT + d, null];
+      }
+      const real = await readState();
       if (stopped) return STOP;
       const t = clock.now();
-      if (!s?.uri) {
-        await clock.sleep(TICK_SLOW);
-        continue;
-      }
-      if (s.uri !== it.uri) return desync(s.uri, s.positionMs, t, i);
-      const ended = (s.paused && s.positionMs === 0) || s.positionMs >= it.durationSec * 1000 - ENDED_MARGIN_MS;
+      if (real && real.uri !== it.uri) return desync(real.uri, real.positionMs, t, i);
+      if (real) [seenT, seenPos] = [t, real.positionMs];
+      const s = real ?? { uri: it.uri, positionMs: seenPos + (t - seenT), paused: false };
+      // Natural end: paused at 0, or (when the cue is earlier than that) the last half second.
+      const durMs = it.durationSec * 1000;
+      const nearEnd = ends[i] * 1000 < durMs - ENDED_MARGIN_MS && s.positionMs >= durMs - ENDED_MARGIN_MS;
+      const ended = (s.paused && s.positionMs === 0) || nearEnd;
       if (!ended) lastPos = s.positionMs;
       opts.onProgress?.(i, lastPos / 1000);
       if (skipRequested && skipAt === null) [skipAt, skipRequested] = [t, false];
@@ -269,8 +311,9 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
       opts.onDesync?.("jumped", j);
       return { kind: "jump", from, to: j, audible: { at: t, posMs } };
     }
-    stopped = true;
+    halt();
     opts.onDesync?.("foreign", null);
+    void attempt(() => driver.setVolume(opts.volume)); // give the user their level back, then hands off
     return STOP;
   }
 
@@ -312,12 +355,16 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     let h = prefired?.index === i ? prefired : null;
     prefired = null;
     if (!h) {
+      // Never two loads at once: let an abandoned request settle first (bounded).
+      const since = clock.now();
+      while (inflight.size && !stopped && clock.now() - since < START_TIMEOUT_MS) await clock.sleep(TICK_FAST);
       await setVol(0);
       if (stopped) return STOP;
       h = sendPlay(i);
     }
     const w = await waitAudible(i, h, prev);
-    if (w.kind === "audible") {
+    if (w.kind !== "audible") h.abandoned = true;
+    else {
       latencies.push(w.a.at - h.calledAt);
       if (latencies.length > 5) latencies.shift();
       if (prev) opts.onTransition?.(transition(prev, i, w.a));
@@ -330,6 +377,7 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
     let prev: Outgoing | null = null;
     let landed: Audible | null = null; // after a jump: the track is already playing
     while (i < items.length) {
+      current = i;
       opts.onTrack?.(i);
       let r: Wait | Outcome = landed ? { kind: "audible", a: landed } : await start(i, prev);
       landed = null;
@@ -359,14 +407,14 @@ export function runSet(driver: PlaybackDriver, items: PlayItem[], opts: EngineOp
 
   main().catch((e: unknown) => {
     if (stopped) return;
-    stopped = true;
+    halt();
     opts.onError?.(message(e));
   });
 
   return {
     stop() {
       if (stopped) return;
-      stopped = true;
+      halt();
       void driver
         .pause()
         .then(() => driver.setVolume(opts.volume))

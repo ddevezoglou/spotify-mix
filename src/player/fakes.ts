@@ -71,6 +71,8 @@ export interface FakeDriverOptions {
   failPlays?: Record<string, number>;
   /** Per uri: when the position reaches this second the track ends (paused at 0, like Spotify). */
   endAtSec?: Record<string, number>;
+  /** Per uri: latency (ms) of every `play` for that uri, instead of `latencyMs`. */
+  slowPlays?: Record<string, number>;
 }
 
 export type DriverEvent =
@@ -96,6 +98,8 @@ export class FakeDriver implements PlaybackDriver {
   failVolumes = 0;
   /** `pause` rejects while true. */
   failPause = false;
+  /** `state()` returns null while true (device state lost); playback itself goes on. */
+  stateNull = false;
   private cur: Current | null = null;
   private fails: Record<string, number>;
 
@@ -125,7 +129,7 @@ export class FakeDriver implements PlaybackDriver {
     this.log.push({ t: this.clock.now(), kind: "play", uri, positionMs });
     const fail = (this.fails[uri] ?? 0) > 0;
     if (fail) this.fails[uri]--;
-    await this.clock.sleep(this.latencyMs);
+    await this.clock.sleep(this.opts.slowPlays?.[uri] ?? this.latencyMs);
     if (fail) throw new Error(`play failed: ${uri}`);
     this.switchTo(uri, positionMs, false);
   }
@@ -146,7 +150,7 @@ export class FakeDriver implements PlaybackDriver {
   }
 
   async state(): Promise<PlaybackState | null> {
-    return this.snapshot();
+    return this.stateNull ? null : this.snapshot();
   }
 
   async pause(): Promise<void> {
